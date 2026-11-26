@@ -7,6 +7,7 @@ namespace Neos\Api\Infrastructure\ContentRepository;
 use Neos\ContentRepository\Core\ContentRepository;
 use Neos\ContentRepository\Core\SharedModel\ContentRepository\ContentRepositoryId;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
+use Neos\ContentRepositoryRegistry\Exception\ContentRepositoryNotFoundException;
 use Neos\Flow\Annotations as Flow;
 
 /**
@@ -25,11 +26,10 @@ final readonly class ContentRepositoryFinder
      */
     public function find(ContentRepositoryId $contentRepositoryId): ?ContentRepository
     {
-        foreach ($this->contentRepositoryRegistry->getContentRepositoryIds() as $id) {
-            if ($id->equals($contentRepositoryId)) {
-                return $this->contentRepositoryRegistry->get($id);
-            }
+        try {
+            return $this->contentRepositoryRegistry->get($contentRepositoryId);
+        } catch (ContentRepositoryNotFoundException) {
+            return null;
         }
-        return null;
     }
 }
