@@ -81,8 +81,10 @@ final readonly class Me
     )]
     public function getProfile(#[AuthContext] ApiCaller $caller): Schema\Profile|NotFound
     {
-        $user = $caller->user;
-        return $user !== null ? Schema\Profile::from($user, $this->defaultLanguage) : self::noUser($caller);
+        if ($caller->user === null) {
+            return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
+        }
+        return Schema\Profile::from($caller->user, $this->defaultLanguage);
     }
 
     #[Operation(
@@ -102,7 +104,7 @@ final readonly class Me
     ): Schema\Profile|NotFound|UnprocessableContent {
         $user = $caller->user;
         if ($user === null) {
-            return self::noUser($caller);
+            return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
         }
         if ($patch->interfaceLanguage !== null && !in_array($patch->interfaceLanguage, $this->interfaceLanguages, true)) {
             return UnprocessableContent::because(sprintf('There is no interface language %s, available are %s', $patch->interfaceLanguage, implode(', ', $this->interfaceLanguages)));
@@ -138,7 +140,7 @@ final readonly class Me
     ): NotFound|UnprocessableContent|null {
         $user = $caller->user;
         if ($user === null) {
-            return self::noUser($caller);
+            return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
         }
         if (!$this->isPasswordOf($user, $change->currentPassword)) {
             return UnprocessableContent::because('The current password is wrong');
@@ -168,10 +170,5 @@ final readonly class Me
             }
         }
         return false;
-    }
-
-    private static function noUser(ApiCaller $caller): NotFound
-    {
-        return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
     }
 }
