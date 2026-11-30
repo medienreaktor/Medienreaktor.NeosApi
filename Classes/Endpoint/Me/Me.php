@@ -30,9 +30,9 @@ use Psr\Http\Message\ServerRequestInterface;
 final readonly class Me
 {
     /**
-     * @var list<string> the locale identifiers of the interface languages of Neos
+     * @var array<string, string> the interface languages of Neos, locale identifier => label
      */
-    private array $interfaceLanguages;
+    private array $availableLanguages;
 
     /**
      * the interface language of a user that chose none
@@ -40,7 +40,9 @@ final readonly class Me
     private string $defaultLanguage;
 
     /**
-     * @param array<string, string> $availableLanguages locale identifier => label
+     * Flow refuses configuration injection on private properties, so the settings are no promoted properties
+     *
+     * @param array<string, string> $availableLanguages
      */
     public function __construct(
         private UserService $userService,
@@ -52,7 +54,7 @@ final readonly class Me
         #[Flow\InjectConfiguration(path: 'userInterface.defaultLanguage', package: 'Neos.Neos')]
         string $defaultLanguage,
     ) {
-        $this->interfaceLanguages = array_map(strval(...), array_keys($availableLanguages));
+        $this->availableLanguages = $availableLanguages;
         $this->defaultLanguage = $defaultLanguage;
     }
 
@@ -108,8 +110,8 @@ final readonly class Me
         if ($user === null) {
             return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
         }
-        if ($patch->interfaceLanguage !== null && !in_array($patch->interfaceLanguage, $this->interfaceLanguages, true)) {
-            return UnprocessableContent::because(sprintf('There is no interface language %s, available are %s', $patch->interfaceLanguage, implode(', ', $this->interfaceLanguages)));
+        if ($patch->interfaceLanguage !== null && !array_key_exists($patch->interfaceLanguage, $this->availableLanguages)) {
+            return UnprocessableContent::because(sprintf('There is no interface language %s, available are %s', $patch->interfaceLanguage, implode(', ', array_keys($this->availableLanguages))));
         }
         if ($patch->preferences !== null && array_key_exists(Schema\Profile::INTERFACE_LANGUAGE_PREFERENCE, $patch->preferences)) {
             return UnprocessableContent::because(sprintf('%s is no preference, set interfaceLanguage instead', Schema\Profile::INTERFACE_LANGUAGE_PREFERENCE));
