@@ -15,6 +15,8 @@ use Neos\Api\Shared\Response\NotFound;
 use Neos\Api\Shared\Response\UnprocessableContent;
 use Neos\Flow\Annotations as Flow;
 use Neos\Flow\Security;
+use Neos\Flow\Security\Authentication\Token\UsernamePassword;
+use Neos\Flow\Security\Authentication\TokenAndProviderFactoryInterface;
 use Neos\Flow\Security\Cryptography\HashService;
 use Neos\Neos\Domain\Service\UserService;
 use Neos\OpenApi\Attributes\AuthContext;
@@ -43,6 +45,7 @@ final readonly class Me
     public function __construct(
         private UserService $userService,
         private HashService $hashService,
+        private TokenAndProviderFactoryInterface $tokenAndProviderFactory,
         private PrivilegeScopes $privilegeScopes,
         #[Flow\InjectConfiguration(path: 'userInterface.availableLanguages', package: 'Neos.Neos')]
         array $availableLanguages,
@@ -141,21 +144,27 @@ final readonly class Me
         if ($user === null) {
             return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
         }
-        // one of the user's accounts must log in with the current password
+        // the accounts setUserPassword() changes, those of providers with a username and password token, must include
+        // an active one that logs in with the current password, as Flow's PersistedUsernamePasswordProvider checks it
+        $passwordProviderNames = [];
+        foreach ($this->tokenAndProviderFactory->getTokens() as $token) {
+            if ($token instanceof UsernamePassword) {
+                $passwordProviderNames[$token->getAuthenticationProviderName()] = true;
+            }
+        }
         $isCurrentPassword = false;
         foreach ($user->getAccounts() as $account) {
             /** @var Security\Account $account */
             $credentialsSource = $account->getCredentialsSource();
-            if (!is_string($credentialsSource) || $credentialsSource === '') {
-                continue;
-            }
-            try {
-                if ($this->hashService->validatePassword($change->currentPassword, $credentialsSource)) {
-                    $isCurrentPassword = true;
-                    break;
-                }
-            } catch (\Throwable) {
-                // no password hash, e.g. of an account with another kind of credentials
+            if (
+                isset($passwordProviderNames[$account->getAuthenticationProviderName()])
+                && $account->isActive()
+                && is_string($credentialsSource)
+                && $credentialsSource !== ''
+                && $this->hashService->validatePassword($change->currentPassword, $credentialsSource)
+            ) {
+                $isCurrentPassword = true;
+                break;
             }
         }
         if (!$isCurrentPassword) {
