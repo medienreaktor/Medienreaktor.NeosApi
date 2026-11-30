@@ -71,7 +71,7 @@ final readonly class Me
     )]
     public function get(#[AuthContext] ApiCaller $caller): Schema\CurrentAccount
     {
-        $user = $this->findUser($caller);
+        $user = $this->findUser($caller); // das hier raus
         return new Schema\CurrentAccount(
             Users\Schema\Account::from($caller->account),
             $user !== null ? Users\Schema\User::from($user) : null,
@@ -177,6 +177,7 @@ final readonly class Me
 
     private function findUser(ApiCaller $caller): ?Model\User
     {
+        // TODO richtung ApiCaller
         // not UserService::getUser(), which fails for accounts without a party
         $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
         return $user instanceof Model\User ? $user : null;
@@ -184,6 +185,7 @@ final readonly class Me
 
     /**
      * Whether one of the user's accounts logs in with the password
+     * TODO markieren als "könnte nach innen in User verschoben werden"
      */
     private function isPasswordOf(Model\User $user, string $password): bool
     {
@@ -204,6 +206,7 @@ final readonly class Me
         return false;
     }
 
+    // TODO Inline
     private static function noUser(ApiCaller $caller): NotFound
     {
         return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));

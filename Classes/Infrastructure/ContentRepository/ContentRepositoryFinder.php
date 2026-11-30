@@ -25,6 +25,9 @@ final readonly class ContentRepositoryFinder
      */
     public function find(ContentRepositoryId $contentRepositoryId): ?ContentRepository
     {
+        // !!!! wir wollen nur $this->contentRepositoryRegistry->get($id); ->!!! SOLL NICHT NULLABLE SEIN
+
+
         foreach ($this->contentRepositoryRegistry->getContentRepositoryIds() as $id) {
             if ($id->equals($contentRepositoryId)) {
                 return $this->contentRepositoryRegistry->get($id);

@@ -103,6 +103,9 @@ use Psr\Http\Message\ServerRequestInterface;
 /**
  * The nodes of the content repositories, read directly, without Fusion
  */
+#[OperationDefaults(
+    exceptionMappers: ...
+)]
 final readonly class Nodes
 {
     /**
@@ -321,7 +324,7 @@ final readonly class Nodes
         ],
     )]
     public function get(
-        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        ContentRepositories\Schema\ContentRepositoryId $contentReposioryId, // "eigentlich" brauchen wir hier ein CR :)
         Schema\NodeAggregateId $nodeAggregateId,
         #[Parameter(in: 'query', description: 'The workspace to read the node in, live if omitted')]
         Workspaces\Schema\WorkspaceName|null $workspaceName = null,
@@ -332,7 +335,7 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType of listNodes. All if omitted. Unknown node types are a 400')]
         NodeTypeCriteria|null $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), e.g. for a trash, false if omitted')]
-        bool $includeRemoved = false,
+        bool $includeRemoved = false,t
     ): Schema\Node|NotFound|BadRequest {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
@@ -343,11 +346,31 @@ final readonly class Nodes
         if ($hasChildrenOf instanceof BadRequest) {
             return $hasChildrenOf;
         }
+        //UNSURE??
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint, $includeRemoved);
         if (!$node instanceof ContentGraph\Node) {
             return $node;
         }
         return $this->unknownNodeTypes($hasChildrenOf, $node->contentRepositoryId) ?? $this->node($node, $include, $hasChildrenOf);
+
+        try {
+            $cr = $this->contenRepoisitoryRegistry->get($crId);
+        } catch (ContentRepositoryNotFOundException $e) {
+            return new BadRequest();
+        }
+
+        // 10x für 10 arguments
+
+        // business logik call.
+        $cr->
+
+
+        // $cr gar nichr verfügbar
+            $node = $subgraph->findById(/....); // nullable
+            if ($node === null) {
+                // return NotFound::because(....)
+            }
+
     }
 
     #[Operation(
@@ -858,6 +881,10 @@ final readonly class Nodes
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_CREATE],
         ],
+        exceptionMappers: [
+            ContReNoFoundException::class => NotFound::class, // wenn ich das nicht mache, kommt ein 500er raus... somit jann ich den typen genauer definieren.
+            // TODO: das noch irgendwie globaler für Nodes.php definieren??? (extra annotation)
+        ]
     )]
     public function createVariant(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
@@ -868,6 +895,41 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
     ): NodeCreated|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
+        return Static::someWrapperToConvExceptionsToErrorTypeCentralizesHässlich(function() { // TEMPORÄR, BEVOR WIR exceptionMappers haben
+           //...
+            $cr = $this->contentRepositoryRegistry->get($contentRepositoryId);
+            $this->contentRepositoryRegistry->getService($crId, ....);
+
+        $cr = $this->contentRepositoryRegistry->get($contentRepositoryId);
+        $subgraph = $cr->getSubgraph(....);
+
+        $node = $subgraph->findById($nodeid);
+        if ($node === null) {
+            // rezutn 404 - node nicht existent
+        }
+
+
+        });
+
+        // TODO:
+        //
+        // !!!! Mismatch: Error Response Type VS Exceptions as errors.
+        //
+        // SMELLS:
+        // - Hilfsklassen (bspw. Infrastructure), welche Domänen Objekte + Response Klassen (Fehlerfall) zurückgeben.
+        // - Funktionen, die nur aus 1 Zeile besdtehen (meistens)
+        // - Funktionen, die nur 1-2 mal aufgerufen werden.
+        // - Domänen API ist Nicht nullable, aber "irgend eine funktion / klasse weiter oben" macht daraus nullable.
+        //
+        //
+        // Schritte:
+        // - Static::someWrapperToConvExceptionsToErrorTypeCentralizesHässlich( um ALLE Operations wrappen -> mit per-operation mapping (TEMPORÄR)
+        // - ALLE Smells durch inlining beseitigen -> Operation bodies werden viel länger
+        // - -> KEINE expliziten Error Return Types im "Exceptions aus Core" Case (ContentRepositoryNotFoindException soll ZENTRAL im wrapper gehandlet werden)
+        // - -> gemeinsamer Code Review -> Ziel: Komplexitätsreduktion, bspw. "if CR is null, use the one of current site" -> ggf. raus ???
+        // - -> wenn alles funktioniert und der Weg gut ist: someWrapperToConvExceptionsToErrorTypeCentralizesHässlich ENTFERNEN und als Annotations in OpenAPI package ("exceptionHandlers" in Operation / OperationDefaults supporten) -> Wrapper entfällt...
+
+
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
             return $node;
@@ -1015,6 +1077,8 @@ final readonly class Nodes
      */
     private function nodeIn(ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId, Schema\NodeAggregateId $nodeAggregateId, ?Workspaces\Schema\WorkspaceName $workspaceName, ?Schema\DimensionSpacePoint $dimensionSpacePoint, bool $includeRemoved = false): ContentGraph\Node|NotFound|BadRequest
     {
+        // WIE DIESE INDIREKTION WEG????
+
         return $this->subgraphResolver->resolveNode($contentRepositoryId, $nodeAggregateId->toNodeAggregateId(), $workspaceName, $dimensionSpacePoint, excludeDisabled: false, includeRemoved: $includeRemoved);
     }
 
