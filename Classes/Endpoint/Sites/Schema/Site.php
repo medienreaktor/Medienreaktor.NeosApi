@@ -36,8 +36,8 @@ final readonly class Site implements ProvidesSchema
         public ContentRepositoryId $contentRepositoryId,
         public PackageKey $siteResourcesPackageKey,
         public DomainList $domains,
-        public string|null $primaryDomain,
-        public NodeAggregateId|null $nodeAggregateId,
+        public ?string $primaryDomain,
+        public ?NodeAggregateId $nodeAggregateId,
         public DimensionSpacePoint $defaultDimensionSpacePoint,
     ) {
     }

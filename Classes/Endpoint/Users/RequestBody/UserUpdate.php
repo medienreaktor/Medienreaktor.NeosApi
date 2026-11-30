@@ -24,11 +24,11 @@ final readonly class UserUpdate implements ProvidesSchema
      * @param bool|null $active activates or deactivates all of the user's accounts, a deactivated account can't log in and its access tokens stop working
      */
     public function __construct(
-        public PersonNamePart|null $firstName = null,
-        public PersonNamePart|null $lastName = null,
-        public EmailAddress|null $email = null,
-        public RoleIdentifierList|null $roles = null,
-        public bool|null $active = null,
+        public ?PersonNamePart $firstName = null,
+        public ?PersonNamePart $lastName = null,
+        public ?EmailAddress $email = null,
+        public ?RoleIdentifierList $roles = null,
+        public ?bool $active = null,
     ) {
     }
 

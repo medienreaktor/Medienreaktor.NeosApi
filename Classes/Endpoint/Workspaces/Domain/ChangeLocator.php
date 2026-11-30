@@ -49,7 +49,7 @@ final class ChangeLocator
      *
      * @return array{document: NodeAggregateId|null, site: NodeAggregateId|null}
      */
-    public function locate(NodeAggregateId $nodeAggregateId, OriginDimensionSpacePoint|null $origin): array
+    public function locate(NodeAggregateId $nodeAggregateId, ?OriginDimensionSpacePoint $origin): array
     {
         return $this->locations[$nodeAggregateId->value . '|' . ($origin->hash ?? '')] ??= (function () use ($nodeAggregateId, $origin): array {
             $dimensionSpacePoint = $origin?->toDimensionSpacePoint() ?? $this->anyCoveredDimensionSpacePoint($nodeAggregateId);
@@ -70,7 +70,7 @@ final class ChangeLocator
     /**
      * The node type of the aggregate in the workspace, else in its base workspace (removed for good in the workspace)
      */
-    public function nodeTypeName(NodeAggregateId $nodeAggregateId): NodeTypeName|null
+    public function nodeTypeName(NodeAggregateId $nodeAggregateId): ?NodeTypeName
     {
         if (!array_key_exists($nodeAggregateId->value, $this->nodeTypeNames)) {
             $this->nodeTypeNames[$nodeAggregateId->value] = $this->workspace->contentGraph()->findNodeAggregateById($nodeAggregateId)->nodeTypeName
@@ -79,7 +79,7 @@ final class ChangeLocator
         return $this->nodeTypeNames[$nodeAggregateId->value];
     }
 
-    private function anyCoveredDimensionSpacePoint(NodeAggregateId $nodeAggregateId): DimensionSpacePoint|null
+    private function anyCoveredDimensionSpacePoint(NodeAggregateId $nodeAggregateId): ?DimensionSpacePoint
     {
         foreach ([$this->workspace->contentGraph(), $this->workspace->baseContentGraph()] as $contentGraph) {
             foreach ($contentGraph?->findNodeAggregateById($nodeAggregateId)->coveredDimensionSpacePoints ?? [] as $dimensionSpacePoint) {
@@ -89,7 +89,7 @@ final class ChangeLocator
         return null;
     }
 
-    private function closest(NodeAggregateId $nodeAggregateId, DimensionSpacePoint $dimensionSpacePoint, string $nodeType, bool $inBase): NodeAggregateId|null
+    private function closest(NodeAggregateId $nodeAggregateId, DimensionSpacePoint $dimensionSpacePoint, string $nodeType, bool $inBase): ?NodeAggregateId
     {
         $contentGraph = $inBase ? $this->workspace->baseContentGraph() : $this->workspace->contentGraph();
         if ($contentGraph === null) {

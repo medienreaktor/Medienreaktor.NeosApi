@@ -24,8 +24,8 @@ final readonly class NodeCopy implements ProvidesSchema
      */
     public function __construct(
         public NodeAggregateId $parentNodeAggregateId,
-        public NodeAggregateId|null $succeedingSiblingNodeAggregateId = null,
-        public DimensionSpacePoint|null $targetDimensionSpacePoint = null,
+        public ?NodeAggregateId $succeedingSiblingNodeAggregateId = null,
+        public ?DimensionSpacePoint $targetDimensionSpacePoint = null,
     ) {
     }
 

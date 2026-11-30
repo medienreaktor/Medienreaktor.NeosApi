@@ -23,7 +23,7 @@ final readonly class User implements ProvidesSchema
         public string $label,
         public string $firstName,
         public string $lastName,
-        public EmailAddress|null $email,
+        public ?EmailAddress $email,
         public bool $active,
         public AccountList $accounts,
     ) {

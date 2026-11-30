@@ -21,8 +21,8 @@ final readonly class WorkspaceUpdate implements ProvidesSchema
      * @param string|null $description up to 500 letters, digits, spaces and punctuation, empty to remove it
      */
     public function __construct(
-        public string|null $title = null,
-        public string|null $description = null,
+        public ?string $title = null,
+        public ?string $description = null,
     ) {
     }
 

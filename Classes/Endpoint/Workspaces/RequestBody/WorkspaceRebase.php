@@ -20,7 +20,7 @@ final readonly class WorkspaceRebase implements ProvidesSchema
      * @param RebaseStrategy|null $strategy what to do with changes that conflict with the base workspace, fail if left out
      */
     public function __construct(
-        public RebaseStrategy|null $strategy = null,
+        public ?RebaseStrategy $strategy = null,
     ) {
     }
 

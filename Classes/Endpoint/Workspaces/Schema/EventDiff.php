@@ -29,12 +29,12 @@ final readonly class EventDiff implements ProvidesSchema
      * @param bool $complete false if a value before is unknown: an old of null is unknown then, not unset, and a node type, name or parent change whose value before is unknown is left out
      */
     public function __construct(
-        public NodeTypeDiff|null $nodeType,
-        public NodeNameDiff|null $name,
-        public NodeAggregateIdDiff|null $parentAggregateId,
+        public ?NodeTypeDiff $nodeType,
+        public ?NodeNameDiff $name,
+        public ?NodeAggregateIdDiff $parentAggregateId,
         public PropertyDiffList $properties,
         public ReferenceDiffList $references,
-        public TagDiff|null $tags,
+        public ?TagDiff $tags,
         public bool $complete,
     ) {
     }

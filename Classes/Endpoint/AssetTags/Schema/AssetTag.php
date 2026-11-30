@@ -27,7 +27,7 @@ final readonly class AssetTag implements ProvidesSchema
     public function __construct(
         public AssetTagId $id,
         public string $label,
-        public AssetTagId|null $parentId,
+        public ?AssetTagId $parentId,
         public int $assetCount,
         public iterable $children,
     ) {

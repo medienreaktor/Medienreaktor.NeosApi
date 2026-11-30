@@ -61,9 +61,9 @@ final readonly class Users
     public function list(
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
-        Offset|null $offset = null,
+        ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
-        Limit|null $limit = null,
+        ?Limit $limit = null,
     ): Schema\PaginatedUserListing {
         $offset ??= Offset::none();
         $limit ??= Limit::default();

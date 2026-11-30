@@ -34,7 +34,7 @@ final readonly class ContentStreamEvents implements ContentRepositoryServiceInte
      *
      * @param list<string>|null $eventTypes
      */
-    public function load(ContentStreamId $contentStreamId, array|null $eventTypes = null): EventStreamInterface
+    public function load(ContentStreamId $contentStreamId, ?array $eventTypes = null): EventStreamInterface
     {
         return $this->eventStore->load(
             ContentStreamEventStreamName::fromContentStreamId($contentStreamId)->getEventStreamName(),
@@ -46,7 +46,7 @@ final readonly class ContentStreamEvents implements ContentRepositoryServiceInte
      * The first event of the content stream, null for an empty one. Its sequence number is the lowest of the stream:
      * events of the workspace's earlier content streams all have lower ones
      */
-    public function findFirst(ContentStreamId $contentStreamId): EventEnvelope|null
+    public function findFirst(ContentStreamId $contentStreamId): ?EventEnvelope
     {
         foreach ($this->load($contentStreamId)->limit(1) as $envelope) {
             return $envelope;
@@ -58,7 +58,7 @@ final readonly class ContentStreamEvents implements ContentRepositoryServiceInte
      * Where the content stream branched off another one if its first event is the fork, else null (e.g. live's,
      * created empty)
      */
-    public static function forkOf(EventEnvelope $firstEvent): ContentStreamWasForked|null
+    public static function forkOf(EventEnvelope $firstEvent): ?ContentStreamWasForked
     {
         // the event store keeps the short class name as the type
         if ($firstEvent->event->type->value !== 'ContentStreamWasForked') {
@@ -71,7 +71,7 @@ final readonly class ContentStreamEvents implements ContentRepositoryServiceInte
      * The event the content stream starts with if it was forked from another one, else null. Reads the first event
      * only
      */
-    public function findFork(ContentStreamId $contentStreamId): ContentStreamWasForked|null
+    public function findFork(ContentStreamId $contentStreamId): ?ContentStreamWasForked
     {
         $firstEvent = $this->findFirst($contentStreamId);
         return $firstEvent !== null ? self::forkOf($firstEvent) : null;

@@ -39,10 +39,10 @@ final readonly class ChangeQuery
     private const array INCLUDE_PATHS = ['diff', ...IncludedNodes::PATHS];
 
     private function __construct(
-        private NodeAggregateId|null $document,
-        private NodeAggregateId|null $site,
-        private ChangeTypes|null $changeTypes,
-        private NodeType\NodeTypeCriteria|null $nodeTypes,
+        private ?NodeAggregateId $document,
+        private ?NodeAggregateId $site,
+        private ?ChangeTypes $changeTypes,
+        private ?NodeType\NodeTypeCriteria $nodeTypes,
         private IncludePaths $include,
         private Offset $offset,
         private Limit $limit,
@@ -52,7 +52,7 @@ final readonly class ChangeQuery
     /**
      * The query, a 400 for an include it can't include or invalid node types
      */
-    public static function create(NodeAggregateId|null $filterByDocument, NodeAggregateId|null $filterBySite, ChangeTypes|null $filterByChangeType, NodeTypeCriteria|null $filterByNodeType, IncludePaths $include, Offset $offset, Limit $limit): self|BadRequest
+    public static function create(?NodeAggregateId $filterByDocument, ?NodeAggregateId $filterBySite, ?ChangeTypes $filterByChangeType, ?NodeTypeCriteria $filterByNodeType, IncludePaths $include, Offset $offset, Limit $limit): self|BadRequest
     {
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
         if ($unsupported !== null) {
@@ -123,7 +123,7 @@ final readonly class ChangeQuery
         );
     }
 
-    private static function matches(NodeType\ExpandedNodeTypeCriteria $nodeTypes, NodeTypeName|null $nodeTypeName): bool
+    private static function matches(NodeType\ExpandedNodeTypeCriteria $nodeTypes, ?NodeTypeName $nodeTypeName): bool
     {
         return $nodeTypeName !== null && $nodeTypes->matches($nodeTypeName);
     }

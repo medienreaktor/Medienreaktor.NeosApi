@@ -120,7 +120,7 @@ final readonly class AssetCollections
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETCOLLECTIONS_DELETE],
         ],
     )]
-    public function delete(Schema\AssetCollectionId $assetCollectionId): NotFound|null
+    public function delete(Schema\AssetCollectionId $assetCollectionId): ?NotFound
     {
         $assetCollection = $this->assetCollectionResolver->resolve($assetCollectionId);
         if ($assetCollection instanceof NotFound) {

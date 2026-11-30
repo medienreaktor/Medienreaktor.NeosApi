@@ -21,14 +21,14 @@ final readonly class AssetTagCreate implements ProvidesSchema
      */
     public function __construct(
         public AssetTagLabel $label,
-        public AssetTagId|null $parentId = null,
+        public ?AssetTagId $parentId = null,
     ) {
     }
 
     /**
      * Applies the parent, which the endpoint looked up: the label is the constructor's
      */
-    public function applyTo(Model\Tag $tag, Model\Tag|null $parent): void
+    public function applyTo(Model\Tag $tag, ?Model\Tag $parent): void
     {
         if ($parent !== null) {
             $tag->setParent($parent);

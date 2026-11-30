@@ -23,8 +23,8 @@ final readonly class ContentDimensionValue implements ProvidesSchema
      */
     public function __construct(
         public string $value,
-        public string|null $label,
-        public string|null $generalization,
+        public ?string $label,
+        public ?string $generalization,
         public int $specializationDepth,
     ) {
     }

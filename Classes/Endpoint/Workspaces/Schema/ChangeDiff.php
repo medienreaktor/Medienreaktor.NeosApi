@@ -27,12 +27,12 @@ final readonly class ChangeDiff implements ProvidesSchema
      */
     public function __construct(
         public bool $createdVariant,
-        public NodeTypeDiff|null $nodeType,
-        public NodeNameDiff|null $name,
-        public NodeAggregateIdDiff|null $parentAggregateId,
+        public ?NodeTypeDiff $nodeType,
+        public ?NodeNameDiff $name,
+        public ?NodeAggregateIdDiff $parentAggregateId,
         public PropertyDiffList $properties,
         public ReferenceDiffList $references,
-        public TagDiff|null $tags,
+        public ?TagDiff $tags,
     ) {
     }
 

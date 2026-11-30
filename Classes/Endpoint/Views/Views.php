@@ -76,7 +76,7 @@ final readonly class Views
         array $editPreviewModes,
     ) {
         // a view or rendering mode can be removed by setting it to null
-        $this->views = array_filter($views, static fn (array|null $view) => $view !== null);
+        $this->views = array_filter($views, static fn (?array $view) => $view !== null);
         $this->renderingModeNames = [RenderingMode::FRONTEND, ...array_map('strval', array_keys(array_filter($editPreviewModes, static fn (mixed $mode) => $mode !== null)))];
     }
 
@@ -114,17 +114,17 @@ final readonly class Views
         ServerRequestInterface $request,
         #[AuthContext] ApiCaller $caller,
         #[Parameter(in: 'query', description: 'The content repository of the node, the one of the default site if omitted')]
-        ContentRepositories\Schema\ContentRepositoryId|null $contentRepositoryId = null,
+        ?ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId = null,
         #[Parameter(in: 'query', description: 'The aggregate id of the node to render the view for. The site node of the default site if omitted')]
-        Nodes\Schema\NodeAggregateId|null $nodeAggregateId = null,
+        ?Nodes\Schema\NodeAggregateId $nodeAggregateId = null,
         #[Parameter(in: 'query', description: 'The workspace to read the node in, live if omitted')]
-        Workspaces\Schema\WorkspaceName|null $workspaceName = null,
+        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON. If omitted, the default one of the content repository\'s default site, as for getNode')]
-        Nodes\Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Nodes\Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'The rendering mode, the Fusion global renderingMode. frontend if omitted, the Neos UI uses e.g. inPlace')]
-        Schema\RenderingModeName|null $renderingMode = null,
+        ?Schema\RenderingModeName $renderingMode = null,
         #[Parameter(in: 'query', description: 'The arguments of the view: arguments[name]=value, arrays as arguments[name][]=value, e.g. arguments[fusionPath] for fusionPathHtml')]
-        Arguments|null $arguments = null,
+        ?Arguments $arguments = null,
     ): RenderedView|NotFound|BadRequest|Forbidden {
         $view = $this->views[$viewName->value] ?? null;
         if ($view === null) {

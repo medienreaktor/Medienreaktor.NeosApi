@@ -45,7 +45,7 @@ final readonly class ContentRepositories
         ],
     )]
     public function list(
-        #[Parameter(in: 'header', name: 'Accept-Language')] AcceptLanguage|null $acceptLanguage = null,
+        #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
     ): Schema\ContentRepositoryListing {
         $labels = $this->labelTranslator->forAcceptLanguage($acceptLanguage);
         $contentRepositories = [];
@@ -70,7 +70,7 @@ final readonly class ContentRepositories
     )]
     public function get(
         Schema\ContentRepositoryId $contentRepositoryId,
-        #[Parameter(in: 'header', name: 'Accept-Language')] AcceptLanguage|null $acceptLanguage = null,
+        #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
     ): Schema\ContentRepository|NotFound {
         $id = $contentRepositoryId->toContentRepositoryId();
         $contentRepository = null;

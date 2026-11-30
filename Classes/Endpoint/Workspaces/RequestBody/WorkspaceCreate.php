@@ -28,12 +28,12 @@ final readonly class WorkspaceCreate implements ProvidesSchema
      * @param WorkspaceName|null $name the name of the new workspace, unique in the content repository. If left out, derived from the title (shared) or the user's name (personal) as Neos does, with a number appended if it's taken
      */
     public function __construct(
-        public WorkspaceClassification|null $classification = null,
-        public WorkspaceName|null $baseWorkspaceName = null,
-        public string|null $title = null,
-        public string|null $description = null,
-        public WorkspaceVisibility|null $visibility = null,
-        public WorkspaceName|null $name = null,
+        public ?WorkspaceClassification $classification = null,
+        public ?WorkspaceName $baseWorkspaceName = null,
+        public ?string $title = null,
+        public ?string $description = null,
+        public ?WorkspaceVisibility $visibility = null,
+        public ?WorkspaceName $name = null,
     ) {
     }
 

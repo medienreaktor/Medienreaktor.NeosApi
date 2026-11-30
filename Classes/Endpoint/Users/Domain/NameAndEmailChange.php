@@ -15,9 +15,9 @@ use Neos\Neos\Domain\Model;
 final readonly class NameAndEmailChange
 {
     public function __construct(
-        private PersonNamePart|null $firstName,
-        private PersonNamePart|null $lastName,
-        private EmailAddress|null $email,
+        private ?PersonNamePart $firstName,
+        private ?PersonNamePart $lastName,
+        private ?EmailAddress $email,
     ) {
     }
 

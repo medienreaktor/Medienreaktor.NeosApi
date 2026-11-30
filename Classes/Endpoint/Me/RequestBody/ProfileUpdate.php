@@ -28,11 +28,11 @@ final readonly class ProfileUpdate implements ProvidesSchema
      * @param array<string, mixed>|null $preferences
      */
     public function __construct(
-        public PersonNamePart|null $firstName = null,
-        public PersonNamePart|null $lastName = null,
-        public EmailAddress|null $email = null,
-        public string|null $interfaceLanguage = null,
-        public array|null $preferences = null,
+        public ?PersonNamePart $firstName = null,
+        public ?PersonNamePart $lastName = null,
+        public ?EmailAddress $email = null,
+        public ?string $interfaceLanguage = null,
+        public ?array $preferences = null,
     ) {
     }
 

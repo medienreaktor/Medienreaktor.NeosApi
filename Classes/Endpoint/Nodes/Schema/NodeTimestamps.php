@@ -18,9 +18,9 @@ final readonly class NodeTimestamps implements ProvidesSchema
 {
     public function __construct(
         public string $created,
-        public string|null $lastModified,
+        public ?string $lastModified,
         public string $originalCreated,
-        public string|null $originalLastModified,
+        public ?string $originalLastModified,
     ) {
     }
 

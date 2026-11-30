@@ -22,8 +22,8 @@ final readonly class NodeTypeProperty implements ProvidesSchema
      */
     public function __construct(
         public string $name,
-        public string|null $type,
-        public string|null $label,
+        public ?string $type,
+        public ?string $label,
     ) {
     }
 

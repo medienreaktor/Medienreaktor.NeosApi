@@ -22,7 +22,7 @@ final readonly class CursorListingLinks implements ProvidesSchema
 {
     public function __construct(
         public string $self,
-        public string|null $next,
+        public ?string $next,
     ) {
     }
 
@@ -31,7 +31,7 @@ final readonly class CursorListingLinks implements ProvidesSchema
      *
      * @param int|null $nextAfter the cursor of the last item of this page if there are more, else null
      */
-    public static function for(ServerRequestInterface $request, Limit $limit, int|null $nextAfter): self
+    public static function for(ServerRequestInterface $request, Limit $limit, ?int $nextAfter): self
     {
         return new self(self::with($request, $limit, []), $nextAfter !== null ? self::with($request, $limit, ['after' => $nextAfter]) : null);
     }
@@ -43,7 +43,7 @@ final readonly class CursorListingLinks implements ProvidesSchema
      *
      * @param int|null $lastAfter the cursor of the last item of this page, else the one this page was read after
      */
-    public static function forGrowingList(ServerRequestInterface $request, Limit $limit, int|null $lastAfter): self
+    public static function forGrowingList(ServerRequestInterface $request, Limit $limit, ?int $lastAfter): self
     {
         return new self(self::with($request, $limit, []), self::with($request, $limit, ['after' => $lastAfter]));
     }

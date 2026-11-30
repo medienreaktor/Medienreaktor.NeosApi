@@ -146,31 +146,31 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The workspace to read the nodes in, live if omitted')]
-        Workspaces\Schema\WorkspaceName|null $workspaceName = null,
+        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
         #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON. If omitted, the default one of the content repository\'s default site (Neos.Neos.defaultSiteNodeName if it is in the content repository, else its first online site by name), the only one of a content repository without a site')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'The nodes below a node: filterByHierarchy[type] childOf (its direct child nodes) or descendantOf (all nodes below it) and filterByHierarchy[nodeAggregateId]. Not with filterByReference')]
-        HierarchyFilter|null $filterByHierarchy = null,
+        ?HierarchyFilter $filterByHierarchy = null,
         #[Parameter(in: 'query', description: 'The nodes that reference a node: filterByReference[nodeAggregateId], optionally filterByReference[name] for the references of that name only. Not with filterByHierarchy')]
-        ReferenceFilter|null $filterByReference = null,
+        ?ReferenceFilter $filterByReference = null,
         #[Parameter(in: 'query', description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
-        NodeTypeCriteria|null $filterByNodeType = null,
+        ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'The nodes with these aggregate ids, comma-separated, at most 100, in their order (all on one page unless limit is given), the ones not found or not readable left out. Not with filterByHierarchy, filterByReference, filterByProperty, search or sort')]
-        NodeAggregateIds|null $filterByNodeAggregateId = null,
+        ?NodeAggregateIds $filterByNodeAggregateId = null,
         #[Parameter(in: 'query', description: 'Only nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
-        PropertyCriteria|null $filterByProperty = null,
+        ?PropertyCriteria $filterByProperty = null,
         #[Parameter(in: 'query', description: 'Only nodes with a property containing this text')]
-        SearchTerm|null $search = null,
+        ?SearchTerm $search = null,
         #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
-        Sort|null $sort = null,
+        ?Sort $sort = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
-        Offset|null $offset = null,
+        ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted (with filterByNodeAggregateId as many as it has), 100 at most')]
-        Limit|null $limit = null,
+        ?Limit $limit = null,
         #[Parameter(in: 'query', description: 'What to include beyond each node\'s own fields, comma-separated: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren')]
-        IncludePaths|null $include = null,
+        ?IncludePaths $include = null,
         #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted')]
-        NodeTypeCriteria|null $hasChildrenOfNodeType = null,
+        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): Schema\PaginatedNodeListing|NotFound|BadRequest {
@@ -236,7 +236,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[RequestBody(description: 'The node')] NodeCreate $newNode,
         #[Parameter(in: 'query', description: 'The dimension space point to create the node in, its origin, as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NodeCreated|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $subgraph = $this->subgraph($contentRepositoryId, $workspaceName, $dimensionSpacePoint);
         if (!$subgraph instanceof ContentSubgraphInterface) {
@@ -324,13 +324,13 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\NodeAggregateId $nodeAggregateId,
         #[Parameter(in: 'query', description: 'The workspace to read the node in, live if omitted')]
-        Workspaces\Schema\WorkspaceName|null $workspaceName = null,
+        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON. If omitted, the default one of the content repository\'s default site (Neos.Neos.defaultSiteNodeName if it is in the content repository, else its first online site by name), the only one of a content repository without a site')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'What to include beyond the node\'s own fields, comma-separated: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren')]
-        IncludePaths|null $include = null,
+        ?IncludePaths $include = null,
         #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType of listNodes. All if omitted. Unknown node types are a 400')]
-        NodeTypeCriteria|null $hasChildrenOfNodeType = null,
+        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), e.g. for a trash, false if omitted')]
         bool $includeRemoved = false,
     ): Schema\Node|NotFound|BadRequest {
@@ -368,7 +368,7 @@ final readonly class Nodes
         #[RequestBody(description: 'The properties to change by name')] NodePropertiesUpdate $properties,
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
@@ -401,7 +401,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[RequestBody(description: 'What to generate it from, {} for the title')] NodeUriPathSegmentGenerate $source,
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, its language the one to transliterate in, as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
@@ -435,11 +435,11 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\NodeAggregateId $nodeAggregateId,
         #[Parameter(in: 'query', description: 'The workspace to read the node in, live if omitted')]
-        Workspaces\Schema\WorkspaceName|null $workspaceName = null,
+        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, its language the one to transliterate in, as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'The text to generate it from, e.g. a title not saved yet. If omitted or empty, the node\'s title')]
-        string|null $text = null,
+        ?string $text = null,
     ): Schema\UriPathSegment|NotFound|BadRequest|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
@@ -518,7 +518,7 @@ final readonly class Nodes
         #[RequestBody(description: 'The references to change by name')] NodeReferencesUpdate $references,
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
@@ -569,7 +569,7 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The workspace to delete the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[Parameter(in: 'query', description: 'The dimension space point to delete the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NotFound|BadRequest|Forbidden|UnprocessableContent|null {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
@@ -608,7 +608,7 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The workspace to tag the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[Parameter(in: 'query', description: 'The dimension space point to tag the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFound|BadRequest|Forbidden|UnprocessableContent {
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
             return UnprocessableContent::because('Nodes can\'t be tagged removed, deleteNode removes them');
@@ -645,7 +645,7 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The workspace to untag the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[Parameter(in: 'query', description: 'The dimension space point to untag the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFound|BadRequest|Forbidden|UnprocessableContent {
         // removed nodes aren't found, restoring them is up to restore()
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
@@ -723,7 +723,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[RequestBody(description: 'The new node type')] NodeTypeChange $change,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, the change is to all of them, as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
@@ -769,7 +769,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[RequestBody(description: 'Where to move the node')] NodeMove $target,
         #[Parameter(in: 'query', description: 'The dimension space point to move the node in, the others as its moveNodeStrategy says, as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         if ($target->parentNodeAggregateId === null && $target->succeedingSiblingNodeAggregateId === null) {
             return BadRequest::because('Give parentNodeAggregateId or succeedingSiblingNodeAggregateId, or both');
@@ -825,9 +825,9 @@ final readonly class Nodes
         Schema\NodeAggregateId $nodeAggregateId,
         #[AuthContext] ApiCaller $caller,
         #[Parameter(in: 'query', description: 'The workspace to read the variants in, live if omitted')]
-        Workspaces\Schema\WorkspaceName|null $workspaceName = null,
+        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
         #[Parameter(in: 'query', description: 'What to include beyond each variant\'s own fields, comma-separated: references, children, children.references')]
-        IncludePaths|null $include = null,
+        ?IncludePaths $include = null,
     ): Schema\NodeVariantListing|NotFound|BadRequest {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::VARIANT_INCLUDE_PATHS);
@@ -866,7 +866,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[RequestBody(description: 'Where to create the variant')] NodeVariantCreate $variant,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NodeCreated|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
@@ -919,7 +919,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[RequestBody(description: 'Where to put the copy')] NodeCopy $target,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON. If omitted, as for getNode')]
-        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NodeCreated|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {

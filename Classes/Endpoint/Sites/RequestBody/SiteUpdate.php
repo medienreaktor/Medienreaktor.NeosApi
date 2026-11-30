@@ -20,9 +20,9 @@ final readonly class SiteUpdate implements ProvidesSchema
      * @param DomainId|null $primaryDomainId an active domain of the site to become its primary domain
      */
     public function __construct(
-        public SiteName|null $name = null,
-        public bool|null $online = null,
-        public DomainId|null $primaryDomainId = null,
+        public ?SiteName $name = null,
+        public ?bool $online = null,
+        public ?DomainId $primaryDomainId = null,
     ) {
     }
 

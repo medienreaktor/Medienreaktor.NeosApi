@@ -38,11 +38,11 @@ final readonly class ConflictingChange implements ProvidesSchema
      * @param string $message what the content repository says about it
      */
     public function __construct(
-        public NodeAggregateId|null $nodeAggregateId,
-        public NodeAggregateId|null $documentAggregateId,
-        public NodeAggregateId|null $siteAggregateId,
-        public string|null $reason,
-        public string|null $typeOfChange,
+        public ?NodeAggregateId $nodeAggregateId,
+        public ?NodeAggregateId $documentAggregateId,
+        public ?NodeAggregateId $siteAggregateId,
+        public ?string $reason,
+        public ?string $typeOfChange,
         public string $message,
     ) {
     }

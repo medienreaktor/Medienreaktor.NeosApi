@@ -45,17 +45,17 @@ final readonly class NodeType implements ProvidesSchema
     public function __construct(
         public NodeTypeName $name,
         public string $label,
-        public string|null $icon,
+        public ?string $icon,
         public bool $isAbstract,
         public bool $isFinal,
         public NodeTypeNameList $superTypes,
-        public string|null $group,
+        public ?string $group,
         public int|string|null $position,
-        public NodeTypePropertyList|null $properties,
-        public NodeTypeReferenceList|null $references,
+        public ?NodeTypePropertyList $properties,
+        public ?NodeTypeReferenceList $references,
         public array|\stdClass|null $configuration,
-        public NodeTypeNameList|null $allowedChildNodeTypes,
-        public NodeTypeTetheredChildNodeList|null $tetheredChildNodes,
+        public ?NodeTypeNameList $allowedChildNodeTypes,
+        public ?NodeTypeTetheredChildNodeList $tetheredChildNodes,
     ) {
     }
 

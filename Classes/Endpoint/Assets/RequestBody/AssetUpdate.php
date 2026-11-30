@@ -22,11 +22,11 @@ final readonly class AssetUpdate implements ProvidesSchema
      * @param AssetCollectionIdList|null $collectionIds all collections of the asset, replacing the ones it is in, [] for none
      */
     public function __construct(
-        public AssetTitle|null $title = null,
-        public string|null $caption = null,
-        public string|null $copyrightNotice = null,
-        public AssetTagIdList|null $tagIds = null,
-        public AssetCollectionIdList|null $collectionIds = null,
+        public ?AssetTitle $title = null,
+        public ?string $caption = null,
+        public ?string $copyrightNotice = null,
+        public ?AssetTagIdList $tagIds = null,
+        public ?AssetCollectionIdList $collectionIds = null,
     ) {
     }
 

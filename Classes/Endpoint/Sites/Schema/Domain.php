@@ -24,8 +24,8 @@ final readonly class Domain implements ProvidesSchema
     public function __construct(
         public DomainId $id,
         public Hostname $hostname,
-        public UriScheme|null $scheme,
-        public Port|null $port,
+        public ?UriScheme $scheme,
+        public ?Port $port,
         public bool $active,
         public bool $isPrimary,
         public string $url,

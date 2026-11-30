@@ -25,11 +25,11 @@ final readonly class Workspace implements ProvidesSchema
      */
     public function __construct(
         public WorkspaceName $name,
-        public WorkspaceName|null $baseWorkspaceName,
+        public ?WorkspaceName $baseWorkspaceName,
         public string $title,
         public string $description,
         public WorkspaceClassification $classification,
-        public UserId|null $ownerId,
+        public ?UserId $ownerId,
         public WorkspaceStatus $status,
         public bool $hasPublishableChanges,
         public WorkspacePermissions $permissions,

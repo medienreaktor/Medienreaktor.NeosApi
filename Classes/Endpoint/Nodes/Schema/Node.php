@@ -44,7 +44,7 @@ final readonly class Node implements ProvidesSchema
         public DimensionSpacePoint $dimensionSpacePoint,
         public DimensionSpacePoint $originDimensionSpacePoint,
         public NodeAggregateId $nodeAggregateId,
-        public NodeName|null $name,
+        public ?NodeName $name,
         public NodeTypeName $nodeType,
         public string $label,
         public NodeClassification $classification,
@@ -56,10 +56,10 @@ final readonly class Node implements ProvidesSchema
         public NodeTimestamps $timestamps,
         public array $properties,
         public array|\stdClass|null $references,
-        public iterable|null $children,
-        public iterable|null $variants,
-        public iterable|null $ancestors,
-        public bool|null $hasChildren,
+        public ?iterable $children,
+        public ?iterable $variants,
+        public ?iterable $ancestors,
+        public ?bool $hasChildren,
     ) {
     }
 
@@ -71,11 +71,11 @@ final readonly class Node implements ProvidesSchema
         ContentGraph\Node $node,
         NodeSerializer $nodeSerializer,
         bool $includeReferences,
-        NodeList|null $children = null,
-        NodeList|null $variants = null,
-        NodeList|null $ancestors = null,
-        bool|null $hasChildren = null,
-        \Closure|null $referencedNode = null,
+        ?NodeList $children = null,
+        ?NodeList $variants = null,
+        ?NodeList $ancestors = null,
+        ?bool $hasChildren = null,
+        ?\Closure $referencedNode = null,
     ): self {
         return new self(
             ContentRepositoryId::fromString($node->contentRepositoryId->value),

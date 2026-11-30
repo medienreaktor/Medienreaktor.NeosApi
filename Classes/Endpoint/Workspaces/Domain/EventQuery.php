@@ -66,13 +66,13 @@ final readonly class EventQuery
 
     private function __construct(
         private bool $newestFirst,
-        private SequenceNumber|null $after,
+        private ?SequenceNumber $after,
         private Limit $limit,
         private IncludePaths $include,
-        private EventTypes|null $eventTypes,
-        private NodeAggregateIds|null $nodeAggregateIds,
-        private NodeAggregateId|null $document,
-        private SubtreeTags|null $tags,
+        private ?EventTypes $eventTypes,
+        private ?NodeAggregateIds $nodeAggregateIds,
+        private ?NodeAggregateId $document,
+        private ?SubtreeTags $tags,
         private int $maxRead,
     ) {
     }
@@ -81,14 +81,14 @@ final readonly class EventQuery
      * The query, a 400 for a sort other than by sequenceNumber or an include it can't include
      */
     public static function create(
-        SequenceNumber|null $after,
+        ?SequenceNumber $after,
         Limit $limit,
-        Sort|null $sort,
+        ?Sort $sort,
         IncludePaths $include,
-        EventTypes|null $filterByEventType = null,
-        NodeAggregateIds|null $filterByNodeAggregateId = null,
-        NodeAggregateId|null $filterByDocument = null,
-        SubtreeTags|null $filterByTag = null,
+        ?EventTypes $filterByEventType = null,
+        ?NodeAggregateIds $filterByNodeAggregateId = null,
+        ?NodeAggregateId $filterByDocument = null,
+        ?SubtreeTags $filterByTag = null,
         int $maxRead = self::DEFAULT_MAX_READ,
     ): self|BadRequest {
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
@@ -112,7 +112,7 @@ final readonly class EventQuery
      *
      * @return list<string>|null
      */
-    public function eventTypes(): array|null
+    public function eventTypes(): ?array
     {
         return $this->eventTypes?->types() ?? ($this->tags !== null ? self::TAG_EVENT_TYPES : null);
     }
@@ -130,7 +130,7 @@ final readonly class EventQuery
      * all higher than the old one's, so a cursor lower than the first event of the current one is from before the
      * workspace was published, discarded or rebased
      */
-    public function isBefore(EventEnvelope|null $firstEvent): bool
+    public function isBefore(?EventEnvelope $firstEvent): bool
     {
         return $this->after !== null && $firstEvent !== null && $this->after->value < $firstEvent->sequenceNumber->value;
     }
@@ -143,7 +143,7 @@ final readonly class EventQuery
      * @param EventStreamInterface $contentStream the content stream's events, oldest first
      * @param EventStreamInterface|null $selected the ones of eventTypes() if not null, oldest first, else all of them
      */
-    public function page(ServerRequestInterface $request, EventStreamInterface $contentStream, EventStreamInterface|null $selected, ReadableWorkspace $workspace, EventListingMeta $meta, IncludedNodes $includedNodes, EventDiffer $eventDiffer): PaginatedEventListing
+    public function page(ServerRequestInterface $request, EventStreamInterface $contentStream, ?EventStreamInterface $selected, ReadableWorkspace $workspace, EventListingMeta $meta, IncludedNodes $includedNodes, EventDiffer $eventDiffer): PaginatedEventListing
     {
         $selected ??= $contentStream;
         $stream = $this->newestFirst ? $selected->backwards() : $selected;
@@ -202,7 +202,7 @@ final readonly class EventQuery
      *
      * @param array<mixed>|\stdClass $payload
      */
-    private function matches(array|\stdClass $payload, ReadableWorkspace $workspace, ChangeLocator|null $locator): bool
+    private function matches(array|\stdClass $payload, ReadableWorkspace $workspace, ?ChangeLocator $locator): bool
     {
         $nodeAggregateId = is_array($payload) ? ($payload['nodeAggregateId'] ?? null) : null;
         return $this->matchesPayload($payload, $nodeAggregateId)
@@ -302,7 +302,7 @@ final readonly class EventQuery
      *
      * @param array<mixed> $payload
      */
-    private static function dimensionSpacePointOf(array $payload): DimensionSpacePoint|null
+    private static function dimensionSpacePointOf(array $payload): ?DimensionSpacePoint
     {
         $candidates = [
             $payload['specializationOrigin'] ?? null,
@@ -367,7 +367,7 @@ final readonly class EventQuery
      * @param list<Event> $events
      * @param int|null $cursor the sequence number of the last event read, null if none was
      */
-    private function listing(ServerRequestInterface $request, array $events, EventListingMeta $meta, bool $hasMore, int|null $cursor): PaginatedEventListing
+    private function listing(ServerRequestInterface $request, array $events, EventListingMeta $meta, bool $hasMore, ?int $cursor): PaginatedEventListing
     {
         return new PaginatedEventListing(
             new EventList(...$events),

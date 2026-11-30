@@ -24,8 +24,8 @@ final readonly class ContentDimension implements ProvidesSchema
      */
     public function __construct(
         public string $id,
-        public string|null $label,
-        public string|null $icon,
+        public ?string $label,
+        public ?string $icon,
         public ContentDimensionValueList $values,
     ) {
     }

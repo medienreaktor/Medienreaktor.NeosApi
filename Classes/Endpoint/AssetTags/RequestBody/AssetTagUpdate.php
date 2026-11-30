@@ -23,8 +23,8 @@ final readonly class AssetTagUpdate implements ProvidesSchema
      * @param AssetTagId|null $parentId the tag to move it into, null to move it to the root
      */
     public function __construct(
-        public AssetTagLabel|null $label = null,
-        public AssetTagId|null $parentId = null,
+        public ?AssetTagLabel $label = null,
+        public ?AssetTagId $parentId = null,
     ) {
     }
 

@@ -18,7 +18,7 @@ final readonly class View implements ProvidesSchema
      */
     public function __construct(
         public ViewName $name,
-        public string|null $description,
+        public ?string $description,
     ) {
     }
 

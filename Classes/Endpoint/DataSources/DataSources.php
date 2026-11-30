@@ -73,15 +73,15 @@ final readonly class DataSources
         Schema\DataSourceId $dataSourceId,
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The arguments to call the data source with: arguments[name]=value, arrays as arguments[name][]=value. What the Neos UI sends from editorOptions.dataSourceAdditionalData')]
-        Arguments|null $arguments = null,
+        ?Arguments $arguments = null,
         #[Parameter(in: 'query', description: 'The content repository of the node, the one of the default site if omitted. Only with nodeAggregateId')]
-        ContentRepositories\Schema\ContentRepositoryId|null $contentRepositoryId = null,
+        ?ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId = null,
         #[Parameter(in: 'query', description: 'The aggregate id of the node to call the data source for, e.g. the one edited in the inspector. No node if omitted')]
-        Nodes\Schema\NodeAggregateId|null $nodeAggregateId = null,
+        ?Nodes\Schema\NodeAggregateId $nodeAggregateId = null,
         #[Parameter(in: 'query', description: 'The workspace to read the node in, live if omitted. Only with nodeAggregateId')]
-        Workspaces\Schema\WorkspaceName|null $workspaceName = null,
+        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON. If omitted, the default one of the content repository\'s default site, as for getNode. Only with nodeAggregateId')]
-        Nodes\Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        ?Nodes\Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): DataSourceResult|NotFound|BadRequest|DataSourceFailed {
         $className = DataSourceController::getDataSources($this->objectManager)[$dataSourceId->value] ?? null;
         if ($className === null) {

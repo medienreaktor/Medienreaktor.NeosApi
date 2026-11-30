@@ -23,7 +23,7 @@ final readonly class AccountRole implements ProvidesSchema
     public function __construct(
         public RoleIdentifier $identifier,
         public string $label,
-        public string|null $description,
+        public ?string $description,
         public PackageKey $packageKey,
     ) {
     }

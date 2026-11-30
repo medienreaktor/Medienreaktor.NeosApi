@@ -16,7 +16,7 @@ use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 final readonly class AssetCollectionUpdate implements ProvidesSchema
 {
     public function __construct(
-        public AssetCollectionTitle|null $title = null,
+        public ?AssetCollectionTitle $title = null,
     ) {
     }
 

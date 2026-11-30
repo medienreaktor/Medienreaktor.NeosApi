@@ -19,8 +19,8 @@ final readonly class NodeNameDiff implements ProvidesSchema
      * @param NodeName|null $new the name after (in the workspace, or as the event changed it), null if it has none
      */
     public function __construct(
-        public NodeName|null $old,
-        public NodeName|null $new,
+        public ?NodeName $old,
+        public ?NodeName $new,
     ) {
     }
 

@@ -37,11 +37,11 @@ final readonly class Event implements ProvidesSchema
         public string $recordedAt,
         public array|\stdClass $payload,
         public array|\stdClass|null $metadata,
-        public string|null $causationId,
-        public string|null $correlationId,
-        public EventDiff|null $diff = null,
-        public Node|null $node = null,
-        public Node|null $document = null,
+        public ?string $causationId,
+        public ?string $correlationId,
+        public ?EventDiff $diff = null,
+        public ?Node $node = null,
+        public ?Node $document = null,
     ) {
     }
 
@@ -72,7 +72,7 @@ final readonly class Event implements ProvidesSchema
     /**
      * The event with what is included, null for what isn't
      */
-    public function withIncluded(EventDiff|null $diff, Node|null $node, Node|null $document): self
+    public function withIncluded(?EventDiff $diff, ?Node $node, ?Node $document): self
     {
         return new self($this->sequenceNumber, $this->version, $this->id, $this->type, $this->recordedAt, $this->payload, $this->metadata, $this->causationId, $this->correlationId, $diff, $node, $document);
     }

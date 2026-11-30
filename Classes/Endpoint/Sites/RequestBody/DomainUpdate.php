@@ -23,10 +23,10 @@ final readonly class DomainUpdate implements ProvidesSchema
      * @param Port|null $port null removes it, the domain works with the port of the request then
      */
     public function __construct(
-        public Hostname|null $hostname = null,
-        public UriScheme|null $scheme = null,
-        public Port|null $port = null,
-        public bool|null $active = null,
+        public ?Hostname $hostname = null,
+        public ?UriScheme $scheme = null,
+        public ?Port $port = null,
+        public ?bool $active = null,
     ) {
     }
 

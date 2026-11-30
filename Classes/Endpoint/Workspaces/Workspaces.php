@@ -98,7 +98,7 @@ final readonly class Workspaces
      * How long Neos keeps soft removed nodes (Neos.Neos.softRemoval.garbageCollectionGracePeriod), as its
      * WorkspacePublishingService does after publishing or discarding
      */
-    private \DateInterval|null $garbageCollectionGracePeriod;
+    private ?\DateInterval $garbageCollectionGracePeriod;
 
     public function __construct(
         private ContentRepositoryFinder $contentRepositoryFinder,
@@ -113,11 +113,11 @@ final readonly class Workspaces
         private NodeSerializer $nodeSerializer,
         private SoftRemovalGarbageCollector $softRemovalGarbageCollector,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.maxRead')]
-        int|null $maxEventsRead = null,
+        ?int $maxEventsRead = null,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.diffLookback')]
-        int|null $eventDiffLookback = null,
+        ?int $eventDiffLookback = null,
         #[Flow\InjectConfiguration(path: 'softRemoval.garbageCollectionGracePeriod', package: 'Neos.Neos')]
-        string|null $garbageCollectionGracePeriod = null,
+        ?string $garbageCollectionGracePeriod = null,
     ) {
         $this->garbageCollectionGracePeriod = $garbageCollectionGracePeriod ? new \DateInterval($garbageCollectionGracePeriod) : null;
         $this->maxEventsRead = $maxEventsRead ?? EventQuery::DEFAULT_MAX_READ;
@@ -919,7 +919,7 @@ final readonly class Workspaces
         }
     }
 
-    private function roleAssignmentOf(SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId, SharedModel\Workspace\WorkspaceName $workspaceName, Model\WorkspaceRoleSubject $subject): Model\WorkspaceRoleAssignment|null
+    private function roleAssignmentOf(SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId, SharedModel\Workspace\WorkspaceName $workspaceName, Model\WorkspaceRoleSubject $subject): ?Model\WorkspaceRoleAssignment
     {
         foreach ($this->workspaceService->getWorkspaceRoleAssignments($contentRepositoryId, $workspaceName) as $assignment) {
             if ($assignment->subject->equals($subject)) {
@@ -951,19 +951,19 @@ final readonly class Workspaces
         Schema\WorkspaceName $workspaceName,
         #[AuthContext] ApiCaller $caller,
         #[Parameter(in: 'query', description: 'Only the changes in the document with this aggregate id: of the document itself and its content, not of its child documents (the changes whose documentAggregateId it is)')]
-        Nodes\Schema\NodeAggregateId|null $filterByDocument = null,
+        ?Nodes\Schema\NodeAggregateId $filterByDocument = null,
         #[Parameter(in: 'query', description: 'Only the changes in the site with this aggregate id (the changes whose siteAggregateId it is)')]
-        Nodes\Schema\NodeAggregateId|null $filterBySite = null,
+        ?Nodes\Schema\NodeAggregateId $filterBySite = null,
         #[Parameter(in: 'query', description: 'Only the changes with one of these kinds of change, comma-separated: created, changed, moved, deleted. deleted is the workspace\'s trash: the nodes deleted in it and not published yet')]
-        ChangeTypes|null $filterByChangeType = null,
+        ?ChangeTypes $filterByChangeType = null,
         #[Parameter(in: 'query', description: 'Only the changes of nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type, as filterByNodeType of listNodes. Unknown node types are a 400')]
-        NodeTypeCriteria|null $filterByNodeType = null,
+        ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'What to include beyond each change\'s own fields, comma-separated: diff, what the change does to its node compared to the base workspace, node, the changed node, document, its document, node.ancestors and document.ancestors, their ancestors')]
-        IncludePaths|null $include = null,
+        ?IncludePaths $include = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
-        Offset|null $offset = null,
+        ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
-        Limit|null $limit = null,
+        ?Limit $limit = null,
     ): Schema\PaginatedChangeListing|BadRequest|NotFound {
         $query = ChangeQuery::create($filterByDocument, $filterBySite, $filterByChangeType, $filterByNodeType, $include ?? IncludePaths::none(), $offset ?? Offset::none(), $limit ?? Limit::default());
         if ($query instanceof BadRequest) {
@@ -998,21 +998,21 @@ final readonly class Workspaces
         Schema\WorkspaceName $workspaceName,
         #[AuthContext] ApiCaller $caller,
         #[Parameter(in: 'query', description: 'The sequenceNumber of the last event of the page before in the listing\'s order (newer events oldest first, older ones newest first), the first page if omitted')]
-        Schema\SequenceNumber|null $after = null,
+        ?Schema\SequenceNumber $after = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
-        Limit|null $limit = null,
+        ?Limit $limit = null,
         #[Parameter(in: 'query', description: 'sequenceNumber (oldest first, the default) or -sequenceNumber (newest first)')]
-        Sort|null $sort = null,
+        ?Sort $sort = null,
         #[Parameter(in: 'query', description: 'What to include beyond each event\'s own fields, comma-separated: diff, what the event changed about its node, node, the node, document, its closest document, node.ancestors and document.ancestors, their ancestors')]
-        IncludePaths|null $include = null,
+        ?IncludePaths $include = null,
         #[Parameter(in: 'query', description: 'Only the events of these types, comma-separated, the short names of the event classes as an event\'s type, e.g. SubtreeWasTagged,SubtreeWasUntagged')]
-        EventTypes|null $filterByEventType = null,
+        ?EventTypes $filterByEventType = null,
         #[Parameter(in: 'query', description: 'Only the events about the nodes with these aggregate ids (the payload\'s nodeAggregateId), comma-separated, at most 100')]
-        NodeAggregateIds|null $filterByNodeAggregateId = null,
+        ?NodeAggregateIds $filterByNodeAggregateId = null,
         #[Parameter(in: 'query', description: 'Only the events in the document with this aggregate id: about the document itself and its content, not its child documents (the closest document of the payload\'s node now, as filterByDocument of listWorkspaceChanges)')]
-        Nodes\Schema\NodeAggregateId|null $filterByDocument = null,
+        ?Nodes\Schema\NodeAggregateId $filterByDocument = null,
         #[Parameter(in: 'query', description: 'Only the SubtreeWasTagged and SubtreeWasUntagged events of these tags, comma-separated, e.g. removed for deletions and restorations, disabled for hiding and showing')]
-        SubtreeTags|null $filterByTag = null,
+        ?SubtreeTags $filterByTag = null,
     ): Schema\PaginatedEventListing|BadRequest|NotFound|Conflict {
         $query = EventQuery::create($after, $limit ?? Limit::default(), $sort, $include ?? IncludePaths::none(), $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, $this->maxEventsRead);
         if ($query instanceof BadRequest) {

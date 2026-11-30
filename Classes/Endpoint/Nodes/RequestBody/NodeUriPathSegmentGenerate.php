@@ -20,7 +20,7 @@ use Neos\JsonSchema\Support\ObjectProperties;
 final readonly class NodeUriPathSegmentGenerate implements ProvidesSchema
 {
     public function __construct(
-        public string|null $text = null,
+        public ?string $text = null,
     ) {
     }
 

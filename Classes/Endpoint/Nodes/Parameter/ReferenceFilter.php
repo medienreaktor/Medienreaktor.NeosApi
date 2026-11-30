@@ -18,7 +18,7 @@ final readonly class ReferenceFilter implements ProvidesSchema
 {
     public function __construct(
         public NodeAggregateId $nodeAggregateId,
-        public string|null $name = null,
+        public ?string $name = null,
     ) {
     }
 

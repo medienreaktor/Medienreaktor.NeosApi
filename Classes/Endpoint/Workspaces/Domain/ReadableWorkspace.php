@@ -60,7 +60,7 @@ final class ReadableWorkspace
      * repository won't let read (the changes are compared to nothing then). Looked up once per request, all changes
      * of a page share it
      */
-    public function baseContentGraph(): ContentGraphInterface|null
+    public function baseContentGraph(): ?ContentGraphInterface
     {
         if ($this->baseContentGraph === false) {
             $baseWorkspaceName = $this->workspace->baseWorkspaceName;

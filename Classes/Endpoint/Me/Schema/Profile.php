@@ -32,7 +32,7 @@ final readonly class Profile implements ProvidesSchema
     public function __construct(
         public string $firstName,
         public string $lastName,
-        public EmailAddress|null $email,
+        public ?EmailAddress $email,
         public string $interfaceLanguage,
         public array $preferences,
     ) {

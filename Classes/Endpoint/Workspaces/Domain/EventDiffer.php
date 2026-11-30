@@ -420,12 +420,12 @@ final class EventDiffer
     /**
      * @param array<string, string> $coordinates
      */
-    private function baseNode(string $node, array $coordinates): Node|null
+    private function baseNode(string $node, array $coordinates): ?Node
     {
         return $this->baseSubgraph($coordinates)?->findNodeById(SharedModel\Node\NodeAggregateId::fromString($node));
     }
 
-    private function baseNodeAggregate(string $node): NodeAggregate|null
+    private function baseNodeAggregate(string $node): ?NodeAggregate
     {
         return $this->workspace->baseContentGraph()?->findNodeAggregateById(SharedModel\Node\NodeAggregateId::fromString($node));
     }
@@ -435,7 +435,7 @@ final class EventDiffer
      *
      * @param array<string, string> $coordinates
      */
-    private function baseSubgraph(array $coordinates): ContentSubgraphInterface|null
+    private function baseSubgraph(array $coordinates): ?ContentSubgraphInterface
     {
         $dimensionSpacePoint = DimensionSpacePoint::fromArray($coordinates);
         if (!array_key_exists($dimensionSpacePoint->hash, $this->baseSubgraphs)) {
@@ -523,7 +523,7 @@ final class EventDiffer
      *
      * @return array<string, string>|null
      */
-    private static function coordinates(mixed $value): array|null
+    private static function coordinates(mixed $value): ?array
     {
         if (!is_array($value)) {
             return null;

@@ -21,8 +21,8 @@ final readonly class NodeMove implements ProvidesSchema
      * @param NodeAggregateId|null $succeedingSiblingNodeAggregateId the node to move the node before, a child of parentNodeAggregateId if given
      */
     public function __construct(
-        public NodeAggregateId|null $parentNodeAggregateId = null,
-        public NodeAggregateId|null $succeedingSiblingNodeAggregateId = null,
+        public ?NodeAggregateId $parentNodeAggregateId = null,
+        public ?NodeAggregateId $succeedingSiblingNodeAggregateId = null,
     ) {
     }
 

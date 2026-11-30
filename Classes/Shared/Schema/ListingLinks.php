@@ -22,8 +22,8 @@ final readonly class ListingLinks implements ProvidesSchema
     public function __construct(
         public string $self,
         public string $first,
-        public string|null $prev,
-        public string|null $next,
+        public ?string $prev,
+        public ?string $next,
         public string $last,
     ) {
     }

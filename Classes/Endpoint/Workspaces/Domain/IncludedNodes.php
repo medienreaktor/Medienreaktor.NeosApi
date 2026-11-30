@@ -80,7 +80,7 @@ final class IncludedNodes
     /**
      * The node itself if include=node
      */
-    public function nodeOf(NodeAggregateId $nodeAggregateId, DimensionSpacePoint|null $dimensionSpacePoint): Node|null
+    public function nodeOf(NodeAggregateId $nodeAggregateId, ?DimensionSpacePoint $dimensionSpacePoint): ?Node
     {
         if (!$this->node) {
             return null;
@@ -92,7 +92,7 @@ final class IncludedNodes
     /**
      * A document known by its id (a change's documentAggregateId) if include=document
      */
-    public function documentById(NodeAggregateId|null $documentAggregateId, DimensionSpacePoint|null $dimensionSpacePoint): Node|null
+    public function documentById(?NodeAggregateId $documentAggregateId, ?DimensionSpacePoint $dimensionSpacePoint): ?Node
     {
         if (!$this->document || $documentAggregateId === null) {
             return null;
@@ -104,7 +104,7 @@ final class IncludedNodes
     /**
      * The closest document of the node (the node itself if it is one) if include=document, where the node was found
      */
-    public function documentOf(NodeAggregateId $nodeAggregateId, DimensionSpacePoint|null $dimensionSpacePoint): Node|null
+    public function documentOf(NodeAggregateId $nodeAggregateId, ?DimensionSpacePoint $dimensionSpacePoint): ?Node
     {
         if (!$this->document) {
             return null;
@@ -122,7 +122,7 @@ final class IncludedNodes
         return $document !== null ? $this->serialize($document, $this->documentAncestors) : null;
     }
 
-    private function find(NodeAggregateId $nodeAggregateId, DimensionSpacePoint|null $dimensionSpacePoint): ContentGraph\Node|null
+    private function find(NodeAggregateId $nodeAggregateId, ?DimensionSpacePoint $dimensionSpacePoint): ?ContentGraph\Node
     {
         $dimensionSpacePoint ??= $this->anyCoveredDimensionSpacePoint($nodeAggregateId);
         if ($dimensionSpacePoint === null) {
@@ -136,7 +136,7 @@ final class IncludedNodes
         return $this->nodes[$key];
     }
 
-    private function anyCoveredDimensionSpacePoint(NodeAggregateId $nodeAggregateId): DimensionSpacePoint|null
+    private function anyCoveredDimensionSpacePoint(NodeAggregateId $nodeAggregateId): ?DimensionSpacePoint
     {
         foreach ([$this->workspace->contentGraph(), $this->workspace->baseContentGraph()] as $contentGraph) {
             foreach ($contentGraph?->findNodeAggregateById($nodeAggregateId)->coveredDimensionSpacePoints ?? [] as $dimensionSpacePoint) {
@@ -149,7 +149,7 @@ final class IncludedNodes
     /**
      * The subgraph as the account sees it with deleted nodes, null for no base or one it may not read
      */
-    private function subgraph(DimensionSpacePoint $dimensionSpacePoint, bool $base): ContentSubgraphInterface|null
+    private function subgraph(DimensionSpacePoint $dimensionSpacePoint, bool $base): ?ContentSubgraphInterface
     {
         $key = ($base ? 'base|' : 'workspace|') . $dimensionSpacePoint->hash;
         if (!array_key_exists($key, $this->subgraphs)) {

@@ -28,8 +28,8 @@ final readonly class SiteCreate implements ProvidesSchema
         public PackageKey $packageKey,
         public SiteName $name,
         public NodeTypeName $nodeTypeName,
-        public SiteNodeName|null $nodeName = null,
-        public bool|null $online = null,
+        public ?SiteNodeName $nodeName = null,
+        public ?bool $online = null,
     ) {
     }
 

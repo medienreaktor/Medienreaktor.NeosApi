@@ -113,21 +113,21 @@ final readonly class Assets
         Schema\AssetSourceId $assetSourceId,
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'Only the assets of this type')]
-        Schema\AssetType|null $filterByAssetType = null,
+        ?Schema\AssetType $filterByAssetType = null,
         #[Parameter(in: 'query', description: 'Only the assets in this collection')]
-        AssetCollections\Schema\AssetCollectionId|null $filterByCollection = null,
+        ?AssetCollections\Schema\AssetCollectionId $filterByCollection = null,
         #[Parameter(in: 'query', description: 'Only the assets with this tag')]
-        AssetTags\Schema\AssetTagId|null $filterByTag = null,
+        ?AssetTags\Schema\AssetTagId $filterByTag = null,
         #[Parameter(in: 'query', description: 'Only the assets without tags, if true')]
         bool $filterByUntagged = false,
         #[Parameter(in: 'query', description: 'Only the assets that match the term')]
-        string|null $search = null,
+        ?string $search = null,
         #[Parameter(in: 'query', description: 'The fields to sort by: name, lastModified, each ascending unless prefixed with -. -lastModified if omitted')]
-        Sort|null $sort = null,
+        ?Sort $sort = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
-        Offset|null $offset = null,
+        ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
-        Limit|null $limit = null,
+        ?Limit $limit = null,
     ): Schema\PaginatedAssetListing|BadRequest|NotFound {
         $offset ??= Offset::none();
         $limit ??= Limit::default();

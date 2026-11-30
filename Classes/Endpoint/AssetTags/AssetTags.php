@@ -154,7 +154,7 @@ final readonly class AssetTags
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETTAGS_DELETE],
         ],
     )]
-    public function delete(Schema\AssetTagId $assetTagId): NotFound|null
+    public function delete(Schema\AssetTagId $assetTagId): ?NotFound
     {
         $tag = $this->assetTagResolver->resolve($assetTagId);
         if ($tag instanceof NotFound) {

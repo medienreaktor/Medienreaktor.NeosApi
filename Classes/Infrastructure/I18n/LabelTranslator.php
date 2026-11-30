@@ -20,7 +20,7 @@ use Neos\Flow\I18n\Utility;
 #[Flow\Scope('singleton')]
 final class LabelTranslator
 {
-    private Locale|null $usedLocale = null;
+    private ?Locale $usedLocale = null;
 
     public function __construct(
         private readonly LocalizationService $localizationService,
@@ -31,7 +31,7 @@ final class LabelTranslator
     /**
      * The labels in the best matching language of the header, in the default locale without one
      */
-    public function forAcceptLanguage(AcceptLanguage|null $acceptLanguage): Labels
+    public function forAcceptLanguage(?AcceptLanguage $acceptLanguage): Labels
     {
         $defaultLocale = $this->localizationService->getConfiguration()->getDefaultLocale();
         $this->usedLocale = ($acceptLanguage !== null ? $this->bestMatchingLocale($acceptLanguage) : null) ?? $defaultLocale;
@@ -41,7 +41,7 @@ final class LabelTranslator
     /**
      * The locale labels were translated to since forget() was called, null if none were
      */
-    public function usedLocale(): Locale|null
+    public function usedLocale(): ?Locale
     {
         return $this->usedLocale;
     }
@@ -57,7 +57,7 @@ final class LabelTranslator
     /**
      * Like Detector::detectLocaleFromHttpHeader(), whose locale collection is empty once the service's comes from the cache
      */
-    private function bestMatchingLocale(AcceptLanguage $acceptLanguage): Locale|null
+    private function bestMatchingLocale(AcceptLanguage $acceptLanguage): ?Locale
     {
         // ordered by quality, false if there is no valid language
         foreach (Utility::parseAcceptLanguageHeader($acceptLanguage->value) ?: [] as $languageTag) {

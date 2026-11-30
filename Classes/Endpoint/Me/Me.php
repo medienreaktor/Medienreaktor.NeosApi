@@ -68,9 +68,9 @@ final readonly class Me
             ApiAuthContextProvider::SCOPES => [ApiScopes::ME_READ],
         ],
     )]
-    public function get(#[AuthContext] ApiCaller $caller): Schema\CurrentAccount
+    public function get(#[AuthContext] ApiCaller $caller): Schema\AuthenticatedToken
     {
-        return Schema\CurrentAccount::from($caller, $this->privilegeScopes->grantedTo($caller->account));
+        return Schema\AuthenticatedToken::from($caller, $this->privilegeScopes->grantedTo($caller->account));
     }
 
     #[Operation(

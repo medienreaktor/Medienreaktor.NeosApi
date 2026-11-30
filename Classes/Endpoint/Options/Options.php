@@ -57,7 +57,7 @@ final readonly class Options
         ],
     )]
     public function sites(
-        #[Parameter(in: 'header', name: 'Accept-Language')] AcceptLanguage|null $acceptLanguage = null,
+        #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
     ): Sites\Schema\SiteCreationOptions {
         $nodeTypeManager = $this->contentRepositoryRegistry->get($this->contentRepositoryForNewSites)->getNodeTypeManager();
         $labels = $this->labelTranslator->forAcceptLanguage($acceptLanguage);

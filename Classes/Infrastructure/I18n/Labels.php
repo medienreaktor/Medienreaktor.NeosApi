@@ -27,7 +27,7 @@ final readonly class Labels
      *
      * @return string|null in the default locale if the locale has no translation, as it is if neither has one, null if there is no label
      */
-    public function label(mixed $label): string|null
+    public function label(mixed $label): ?string
     {
         if (!is_string($label) || $label === '') {
             return null;

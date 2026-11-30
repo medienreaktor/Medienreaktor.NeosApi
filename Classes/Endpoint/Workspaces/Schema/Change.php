@@ -32,23 +32,23 @@ final readonly class Change implements ProvidesSchema
      */
     public function __construct(
         public NodeAggregateId $nodeAggregateId,
-        public NodeAggregateId|null $documentAggregateId,
-        public NodeAggregateId|null $siteAggregateId,
-        public DimensionSpacePoint|null $originDimensionSpacePoint,
+        public ?NodeAggregateId $documentAggregateId,
+        public ?NodeAggregateId $siteAggregateId,
+        public ?DimensionSpacePoint $originDimensionSpacePoint,
         public bool $created,
         public bool $changed,
         public bool $moved,
         public bool $deleted,
-        public ChangeDiff|null $diff,
-        public Node|null $node,
-        public Node|null $document,
+        public ?ChangeDiff $diff,
+        public ?Node $node,
+        public ?Node $document,
     ) {
     }
 
     /**
      * The change, located (its document and site) if a locator is given, without its diff (withDiff())
      */
-    public static function from(PendingChangesProjection\Change $change, ChangeLocator|null $locator = null): self
+    public static function from(PendingChangesProjection\Change $change, ?ChangeLocator $locator = null): self
     {
         $location = $locator?->locate($change->nodeAggregateId, $change->originDimensionSpacePoint);
         return new self(
@@ -69,7 +69,7 @@ final readonly class Change implements ProvidesSchema
     /**
      * The change with what is included, null for what isn't
      */
-    public function withIncluded(ChangeDiff|null $diff, Node|null $node, Node|null $document): self
+    public function withIncluded(?ChangeDiff $diff, ?Node $node, ?Node $document): self
     {
         return new self($this->nodeAggregateId, $this->documentAggregateId, $this->siteAggregateId, $this->originDimensionSpacePoint, $this->created, $this->changed, $this->moved, $this->deleted, $diff, $node, $document);
     }

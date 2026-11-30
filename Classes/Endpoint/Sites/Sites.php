@@ -167,7 +167,7 @@ final readonly class Sites
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_DELETE],
         ],
     )]
-    public function delete(Schema\SiteNodeName $siteNodeName): NotFound|null
+    public function delete(Schema\SiteNodeName $siteNodeName): ?NotFound
     {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
@@ -279,7 +279,7 @@ final readonly class Sites
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_UPDATE],
         ],
     )]
-    public function deleteDomain(Schema\SiteNodeName $siteNodeName, Schema\DomainId $domainId): NotFound|null
+    public function deleteDomain(Schema\SiteNodeName $siteNodeName, Schema\DomainId $domainId): ?NotFound
     {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {

@@ -27,7 +27,7 @@ final readonly class WorkspaceRoleSubjects
      * The subject as Neos has it, whether the user or Flow role exists or not (an assignment may outlive it), null if
      * it can't be one
      */
-    public function subjectOf(WorkspaceRoleSubjectType $type, WorkspaceRoleSubjectId $id): Model\WorkspaceRoleSubject|null
+    public function subjectOf(WorkspaceRoleSubjectType $type, WorkspaceRoleSubjectId $id): ?Model\WorkspaceRoleSubject
     {
         try {
             return Model\WorkspaceRoleSubject::create(Model\WorkspaceRoleSubjectType::from(strtoupper($type->value)), $id->value);
@@ -40,7 +40,7 @@ final readonly class WorkspaceRoleSubjects
      * The subject if its Neos user or Flow role exists (abstract roles like Neos.Neos:AbstractEditor included, Neos
      * assigns them itself), null else
      */
-    public function existingSubjectOf(WorkspaceRoleSubjectType $type, WorkspaceRoleSubjectId $id): Model\WorkspaceRoleSubject|null
+    public function existingSubjectOf(WorkspaceRoleSubjectType $type, WorkspaceRoleSubjectId $id): ?Model\WorkspaceRoleSubject
     {
         $exists = match ($type) {
             WorkspaceRoleSubjectType::USER => $this->userExists($id->value),

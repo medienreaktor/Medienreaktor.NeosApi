@@ -71,7 +71,7 @@ final readonly class FlatDescendantNodes implements ContentRepositoryServiceInte
      *
      * @return array{list<Node>, int}|null
      */
-    public function find(ContentSubgraphInterface $subgraph, NodeAggregateId $entryPoint, FindDescendantNodesFilter $filter): array|null
+    public function find(ContentSubgraphInterface $subgraph, NodeAggregateId $entryPoint, FindDescendantNodesFilter $filter): ?array
     {
         if (!$this->contentGraphReadModel instanceof ContentGraphReadModelAdapter) {
             return null;

@@ -25,9 +25,9 @@ final readonly class DomainCreate implements ProvidesSchema
      */
     public function __construct(
         public Hostname $hostname,
-        public UriScheme|null $scheme = null,
-        public Port|null $port = null,
-        public bool|null $active = null,
+        public ?UriScheme $scheme = null,
+        public ?Port $port = null,
+        public ?bool $active = null,
     ) {
     }
 

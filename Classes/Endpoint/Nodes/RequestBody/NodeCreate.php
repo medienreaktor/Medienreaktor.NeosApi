@@ -28,8 +28,8 @@ final readonly class NodeCreate implements ProvidesSchema
     public function __construct(
         public NodeTypeName $nodeType,
         public NodeAggregateId $parentNodeAggregateId,
-        public NodeAggregateId|null $succeedingSiblingNodeAggregateId = null,
-        public NodeAggregateId|null $nodeAggregateId = null,
+        public ?NodeAggregateId $succeedingSiblingNodeAggregateId = null,
+        public ?NodeAggregateId $nodeAggregateId = null,
         public array $properties = [],
         public array $references = [],
         public array $tetheredDescendantNodeAggregateIds = [],

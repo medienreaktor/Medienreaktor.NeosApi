@@ -21,8 +21,8 @@ final readonly class NodeTypeReference implements ProvidesSchema
      */
     public function __construct(
         public string $name,
-        public string|null $label,
-        public int|null $maxItems,
+        public ?string $label,
+        public ?int $maxItems,
     ) {
     }
 

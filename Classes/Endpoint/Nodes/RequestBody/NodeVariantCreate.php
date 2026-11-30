@@ -22,7 +22,7 @@ final readonly class NodeVariantCreate implements ProvidesSchema
      */
     public function __construct(
         public DimensionSpacePoint $dimensionSpacePoint,
-        public bool|null $copyContent = null,
+        public ?bool $copyContent = null,
     ) {
     }
 

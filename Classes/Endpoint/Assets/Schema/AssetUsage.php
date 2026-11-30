@@ -20,7 +20,7 @@ final readonly class AssetUsage implements ProvidesSchema
      */
     public function __construct(
         public Node $node,
-        public Node|null $documentNode,
+        public ?Node $documentNode,
     ) {
     }
 

@@ -23,8 +23,8 @@ final readonly class WorkspaceDiscard implements ProvidesSchema
      * @param DocumentAggregateIdList|null $documentAggregateIds the documents whose changes to discard (their content included, not their child documents), at least one, not together with siteAggregateId
      */
     public function __construct(
-        public NodeAggregateId|null $siteAggregateId = null,
-        public DocumentAggregateIdList|null $documentAggregateIds = null,
+        public ?NodeAggregateId $siteAggregateId = null,
+        public ?DocumentAggregateIdList $documentAggregateIds = null,
     ) {
     }
 

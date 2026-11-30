@@ -19,7 +19,7 @@ final readonly class EventListingMeta implements ProvidesSchema
 {
     public function __construct(
         public ContentStreamId $contentStreamId,
-        public ContentStreamPosition|null $forkedFrom,
+        public ?ContentStreamPosition $forkedFrom,
     ) {
     }
 

@@ -15,9 +15,9 @@ use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 final readonly class AssetIptc implements ProvidesSchema
 {
     public function __construct(
-        public string|null $title,
-        public string|null $caption,
-        public string|null $copyrightNotice,
+        public ?string $title,
+        public ?string $caption,
+        public ?string $copyrightNotice,
     ) {
     }
 

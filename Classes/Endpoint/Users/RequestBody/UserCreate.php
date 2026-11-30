@@ -32,8 +32,8 @@ final readonly class UserCreate implements ProvidesSchema
         public Password $password,
         public PersonNamePart $firstName,
         public PersonNamePart $lastName,
-        public EmailAddress|null $email = null,
-        public RoleIdentifierList|null $roles = null,
+        public ?EmailAddress $email = null,
+        public ?RoleIdentifierList $roles = null,
     ) {
     }
 

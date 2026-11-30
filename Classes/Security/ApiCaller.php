@@ -13,7 +13,7 @@ use Neos\OAuth\Security\AuthenticatedGrant;
  * Who calls an operation: the #[AuthContext] argument of every secured operation
  *
  * The account's roles decide what the caller may do, the scopes can only narrow that down. Plain values, the API's
- * schema types for them are built where they are returned (Me\Schema\CurrentAccount::from()). The user is the
+ * schema types for them are built where they are returned (Me\Schema\AuthenticatedToken::from()). The user is the
  * account's Neos user, null for an account without one
  */
 #[Flow\Proxy(false)]

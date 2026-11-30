@@ -41,7 +41,7 @@ final readonly class NodeTypes
         private LabelTranslator $labelTranslator,
         private NodeTypeUi $nodeTypeUi,
         #[Flow\InjectConfiguration(path: 'nodeTypes.groups', package: 'Neos.Neos')]
-        array|null $groups,
+        ?array $groups,
     ) {
         $this->groups = $groups ?? [];
     }
@@ -59,10 +59,10 @@ final readonly class NodeTypes
     public function list(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         #[Parameter(in: 'query', description: 'Only the node types of this type: it and the ones inheriting from it, directly or not. An unknown node type is a 400')]
-        Schema\NodeTypeName|null $filterBySuperType = null,
+        ?Schema\NodeTypeName $filterBySuperType = null,
         #[Parameter(in: 'query', description: 'What to include beyond the node types\' own fields, comma-separated: properties, references, configuration, allowedChildNodeTypes, tetheredChildNodes')]
-        IncludePaths|null $include = null,
-        #[Parameter(in: 'header', name: 'Accept-Language')] AcceptLanguage|null $acceptLanguage = null,
+        ?IncludePaths $include = null,
+        #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
     ): Schema\NodeTypeListing|NotFound|BadRequest {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
@@ -127,7 +127,7 @@ final readonly class NodeTypes
     public function get(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\NodeTypeName $nodeTypeName,
-        #[Parameter(in: 'header', name: 'Accept-Language')] AcceptLanguage|null $acceptLanguage = null,
+        #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
     ): Schema\NodeType|NotFound {
         $nodeTypeManager = $this->nodeTypeManager($contentRepositoryId);
         if ($nodeTypeManager === null) {
@@ -151,7 +151,7 @@ final readonly class NodeTypes
         );
     }
 
-    private function nodeTypeManager(ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId): Core\NodeType\NodeTypeManager|null
+    private function nodeTypeManager(ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId): ?Core\NodeType\NodeTypeManager
     {
         return $this->contentRepositoryFinder->find($contentRepositoryId->toContentRepositoryId())?->getNodeTypeManager();
     }
