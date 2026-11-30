@@ -147,7 +147,7 @@ final readonly class Users
         if (!$this->accountPrivileges->mayManage($caller->account, $user)) {
             return self::mayNotManage();
         }
-        $isCaller = in_array($caller->account, Schema\User::accountsOf($user), true);
+        $isCaller = $caller->isUser($user);
         $roleIdentifiers = $patch->roleIdentifiers();
         if ($roleIdentifiers !== null) {
             if ($roleIdentifiers === []) {
@@ -229,7 +229,7 @@ final readonly class Users
         if ($user === null) {
             return self::notFound($userId);
         }
-        if (in_array($caller->account, Schema\User::accountsOf($user), true)) {
+        if ($caller->isUser($user)) {
             return Conflict::because('You can\'t delete your own user');
         }
         if (!$this->accountPrivileges->mayManage($caller->account, $user)) {

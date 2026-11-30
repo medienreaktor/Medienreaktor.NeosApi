@@ -6,6 +6,7 @@ namespace Neos\Api\Endpoint\Me\Schema;
 
 use Neos\Api\Endpoint\Users\Schema\Account;
 use Neos\Api\Endpoint\Users\Schema\User;
+use Neos\Api\Security\ApiCaller;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
@@ -25,6 +26,19 @@ final readonly class CurrentAccount implements ProvidesSchema
         public AccessTokenGrant $token,
         public ScopeList $privileges,
     ) {
+    }
+
+    /**
+     * @param list<string> $privileges the scopes whose privileges the account's roles grant, resolved by the endpoint
+     */
+    public static function from(ApiCaller $caller, array $privileges): self
+    {
+        return new self(
+            Account::from($caller->account),
+            $caller->user !== null ? User::from($caller->user) : null,
+            AccessTokenGrant::from($caller),
+            ScopeList::fromStrings(...$privileges),
+        );
     }
 
     public static function schema(): Schema

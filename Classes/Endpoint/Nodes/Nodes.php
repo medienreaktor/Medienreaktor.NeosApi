@@ -678,7 +678,7 @@ final readonly class Nodes
         #[AuthContext] ApiCaller $caller,
     ): NotFound|Forbidden|Conflict|null {
         // removed nodes aren't in any subgraph, they are found in the content graph, as in Neos' RestoreController
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if (!$workspace instanceof ReadableWorkspace) {
             return $workspace;
         }
@@ -831,7 +831,7 @@ final readonly class Nodes
         if ($unsupported !== null) {
             return $unsupported;
         }
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName ?? Workspaces\Schema\WorkspaceName::fromString(SharedModel\Workspace\WorkspaceName::WORKSPACE_NAME_LIVE), $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName ?? Workspaces\Schema\WorkspaceName::fromString(SharedModel\Workspace\WorkspaceName::WORKSPACE_NAME_LIVE), $caller);
         if (!$workspace instanceof ReadableWorkspace) {
             return $workspace;
         }

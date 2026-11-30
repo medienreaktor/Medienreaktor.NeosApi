@@ -6,9 +6,7 @@ namespace Neos\Api\Endpoint\Me;
 
 use Neos\Api\Endpoint\Me\RequestBody\PasswordChange;
 use Neos\Api\Endpoint\Me\RequestBody\ProfileUpdate;
-use Neos\Api\Endpoint\Users;
 use Neos\Api\Infrastructure\Http\JsonBody;
-use Neos\Api\Security\AccountPrivileges;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiCaller;
 use Neos\Api\Security\ApiScopes;
@@ -23,7 +21,6 @@ use Neos\Neos\Domain\Service\UserService;
 use Neos\OpenApi\Attributes\AuthContext;
 use Neos\OpenApi\Attributes\Operation;
 use Neos\OpenApi\Attributes\RequestBody;
-use Neos\Party\Domain\Service\PartyService;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
@@ -45,11 +42,9 @@ final readonly class Me
      * @param array<string, string> $availableLanguages locale identifier => label
      */
     public function __construct(
-        private PartyService $partyService,
         private UserService $userService,
         private HashService $hashService,
         private PrivilegeScopes $privilegeScopes,
-        private AccountPrivileges $accountPrivileges,
         #[Flow\InjectConfiguration(path: 'userInterface.availableLanguages', package: 'Neos.Neos')]
         array $availableLanguages,
         #[Flow\InjectConfiguration(path: 'userInterface.defaultLanguage', package: 'Neos.Neos')]
@@ -71,29 +66,7 @@ final readonly class Me
     )]
     public function get(#[AuthContext] ApiCaller $caller): Schema\CurrentAccount
     {
-        $user = $this->findUser($caller);
-        return new Schema\CurrentAccount(
-            Users\Schema\Account::from($caller->account),
-            $user !== null ? Users\Schema\User::from($user) : null,
-            new Schema\AccessTokenGrant(Schema\ClientIdentifier::fromString($caller->clientIdentifier), Schema\ScopeList::fromStrings(...$caller->scopes)),
-            Schema\ScopeList::fromStrings(...$this->privilegesOf($caller)),
-        );
-    }
-
-    /**
-     * The scopes whose ApiPrivilege targets the account's roles grant, sorted
-     *
-     * @return list<string>
-     */
-    private function privilegesOf(ApiCaller $caller): array
-    {
-        $roles = $this->accountPrivileges->rolesOf($caller->account);
-        $scopes = array_keys(array_filter(
-            $this->privilegeScopes->privilegeTargets(),
-            fn (string $privilegeTarget) => $this->accountPrivileges->isGrantedForRoles($roles, $privilegeTarget),
-        ));
-        sort($scopes);
-        return $scopes;
+        return Schema\CurrentAccount::from($caller, $this->privilegeScopes->grantedTo($caller->account));
     }
 
     #[Operation(
@@ -108,7 +81,7 @@ final readonly class Me
     )]
     public function getProfile(#[AuthContext] ApiCaller $caller): Schema\Profile|NotFound
     {
-        $user = $this->findUser($caller);
+        $user = $caller->user;
         return $user !== null ? Schema\Profile::from($user, $this->defaultLanguage) : self::noUser($caller);
     }
 
@@ -127,7 +100,7 @@ final readonly class Me
         #[RequestBody(description: 'The fields and preferences to change')] ProfileUpdate $patch,
         ServerRequestInterface $request,
     ): Schema\Profile|NotFound|UnprocessableContent {
-        $user = $this->findUser($caller);
+        $user = $caller->user;
         if ($user === null) {
             return self::noUser($caller);
         }
@@ -163,7 +136,7 @@ final readonly class Me
         #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'The current password and the new one')] PasswordChange $change,
     ): NotFound|UnprocessableContent|null {
-        $user = $this->findUser($caller);
+        $user = $caller->user;
         if ($user === null) {
             return self::noUser($caller);
         }
@@ -173,13 +146,6 @@ final readonly class Me
         // Neos.OAuth revokes the tokens of the user's accounts, but the one of this request
         $this->userService->setUserPassword($user, $change->newPassword->value);
         return null;
-    }
-
-    private function findUser(ApiCaller $caller): ?Model\User
-    {
-        // not UserService::getUser(), which fails for accounts without a party
-        $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
-        return $user instanceof Model\User ? $user : null;
     }
 
     /**

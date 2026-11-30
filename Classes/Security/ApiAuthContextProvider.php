@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Neos\Api\Security;
 
 use Neos\Flow\Annotations as Flow;
+use Neos\Neos\Domain\Model\User;
 use Neos\OAuth\Security\AuthorizationServerMetadata;
 use Neos\OAuth\Security\OAuthContext;
 use Neos\OpenApi\FlowAdapter\AuthContextProviderWithSchemes;
@@ -13,6 +14,7 @@ use Neos\OpenApi\Spec\OAuthFlowsObject;
 use Neos\OpenApi\Spec\SecurityRequirementObject;
 use Neos\OpenApi\Spec\SecuritySchemeObject;
 use Neos\OpenApi\Spec\SecuritySchemeOrReferenceObjectMap;
+use Neos\Party\Domain\Service\PartyService;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
@@ -33,6 +35,7 @@ final class ApiAuthContextProvider implements AuthContextProviderWithSchemes
         private readonly PrivilegeScopes $privilegeScopes,
         private readonly AuthorizationServerMetadata $authorizationServer,
         private readonly AccountPrivileges $accountPrivileges,
+        private readonly PartyService $partyService,
     ) {
     }
 
@@ -82,7 +85,9 @@ final class ApiAuthContextProvider implements AuthContextProviderWithSchemes
                 fn (string $privilegeTarget) => !$this->accountPrivileges->isGranted($grant->account, $privilegeTarget),
             ));
             if ($missing === []) {
-                return ApiCaller::fromGrant($grant);
+                // not UserService::getUser(), which fails for accounts without a party
+                $user = $this->partyService->getAssignedPartyOfAccount($grant->account);
+                return ApiCaller::fromGrant($grant, $user instanceof User ? $user : null);
             }
             $missingPrivileges ??= $missing;
         }

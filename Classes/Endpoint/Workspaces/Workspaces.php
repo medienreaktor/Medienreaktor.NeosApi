@@ -64,7 +64,6 @@ use Neos\ContentRepository\Core\SharedModel\Exception\WorkspaceContainsPublishab
 use Neos\ContentRepository\Core\SharedModel\Exception\WorkspaceDoesNotExist;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\Flow\Annotations as Flow;
-use Neos\Flow\Security\Account;
 use Neos\Neos\Domain\Model;
 use Neos\Neos\Domain\Service\NodeTypeNameFactory;
 use Neos\Neos\Domain\Service\WorkspacePublishingService;
@@ -145,7 +144,7 @@ final readonly class Workspaces
         }
         $workspaces = [];
         foreach ($contentRepository->findWorkspaces() as $workspace) {
-            $permissions = $this->workspaceResolver->permissionsOf($contentRepository->id, $workspace->workspaceName, $caller->account);
+            $permissions = $this->workspaceResolver->permissionsOf($contentRepository->id, $workspace->workspaceName, $caller);
             if (!$permissions->read) {
                 continue;
             }
@@ -174,7 +173,7 @@ final readonly class Workspaces
         Schema\WorkspaceName $workspaceName,
         #[AuthContext] ApiCaller $caller,
     ): Schema\Workspace|NotFound {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -221,13 +220,13 @@ final readonly class Workspaces
             return UnprocessableContent::because('A shared workspace needs a title');
         }
         // the creator of a shared workspace manages it, a personal one is the owner's: both need a Neos user
-        $user = $this->workspaceResolver->userOf($caller->account);
+        $user = $caller->user;
         if ($user === null) {
             return UnprocessableContent::because('The account has no Neos user to create the workspace for');
         }
         // in the body, not the path: a base the account may not read is unprocessable, as an unknown one
         $baseWorkspaceName = $newWorkspace->baseWorkspaceName();
-        if (!$this->isReadable($contentRepository, $baseWorkspaceName, $caller->account)) {
+        if (!$this->isReadable($contentRepository, $baseWorkspaceName, $caller)) {
             return UnprocessableContent::because(sprintf('There is no workspace %s the account may read in the content repository %s', $baseWorkspaceName->value, $contentRepositoryId->value));
         }
         if ($classification === Schema\WorkspaceClassification::PERSONAL) {
@@ -284,7 +283,7 @@ final readonly class Workspaces
             throw $exception;
         }
 
-        $created = $this->workspaceResolver->resolve($contentRepositoryId, Schema\WorkspaceName::fromString($workspaceName->value), $caller->account);
+        $created = $this->workspaceResolver->resolve($contentRepositoryId, Schema\WorkspaceName::fromString($workspaceName->value), $caller);
         if ($created instanceof NotFound) {
             // can't happen: its manager or owner may read it
             throw new \RuntimeException(sprintf('The workspace %s was created, but the account may not read it', $workspaceName->value), 1760280001);
@@ -308,7 +307,7 @@ final readonly class Workspaces
         #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'The metadata to change')] WorkspaceUpdate $patch,
     ): Schema\Workspace|NotFound|Forbidden|UnprocessableContent {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -364,7 +363,7 @@ final readonly class Workspaces
         #[Parameter(in: 'query', description: 'Whether to delete the workspace with its unpublished changes, which are lost then. false if omitted: a workspace with changes is a 409')]
         bool $force = false,
     ): NotFound|Forbidden|UnprocessableContent|Conflict|null {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -406,7 +405,7 @@ final readonly class Workspaces
         $names = [];
         $others = 0;
         foreach ($workspaces as $workspace) {
-            if ($this->workspaceResolver->permissionsOf($contentRepositoryId, $workspace->workspaceName, $caller->account)->read) {
+            if ($this->workspaceResolver->permissionsOf($contentRepositoryId, $workspace->workspaceName, $caller)->read) {
                 $names[] = $workspace->workspaceName->value;
             } else {
                 $others++;
@@ -422,10 +421,10 @@ final readonly class Workspaces
     /**
      * Whether the workspace (one a request body names, so a 422 if not) exists and the token's account may read it
      */
-    private function isReadable(ContentRepository $contentRepository, Schema\WorkspaceName $workspaceName, Account $account): bool
+    private function isReadable(ContentRepository $contentRepository, Schema\WorkspaceName $workspaceName, ApiCaller $caller): bool
     {
         return $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName()) !== null
-            && $this->workspaceResolver->permissionsOf($contentRepository->id, $workspaceName->toWorkspaceName(), $account)->read;
+            && $this->workspaceResolver->permissionsOf($contentRepository->id, $workspaceName->toWorkspaceName(), $caller)->read;
     }
 
     #[Operation(
@@ -444,7 +443,7 @@ final readonly class Workspaces
         #[RequestBody(description: 'The new base workspace')] BaseWorkspaceChange $change,
         #[AuthContext] ApiCaller $caller,
     ): Schema\Workspace|NotFound|Forbidden|Conflict|UnprocessableContent {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -456,7 +455,7 @@ final readonly class Workspaces
             return Forbidden::because(sprintf('You may not manage the workspace %s', $workspaceName->value));
         }
         // the body names it, so it's a 422, not the 404 of the path
-        if (!$this->isReadable($workspace->contentRepository, $change->baseWorkspaceName, $caller->account)) {
+        if (!$this->isReadable($workspace->contentRepository, $change->baseWorkspaceName, $caller)) {
             return UnprocessableContent::because(sprintf('There is no workspace %s in the content repository %s to base the workspace on', $change->baseWorkspaceName->value, $contentRepositoryId->value));
         }
         // the content repository would skip the command
@@ -501,7 +500,7 @@ final readonly class Workspaces
         #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'Which changes to publish, all of them if left out')] WorkspacePublish $selection = new WorkspacePublish(),
     ): Schema\PublishingResult|NotFound|Forbidden|WorkspaceConflict|UnprocessableContent {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -514,7 +513,7 @@ final readonly class Workspaces
             return Forbidden::because(sprintf('You may not publish the workspace %s', $workspaceName->value));
         }
         // Neos' auth provider requires it as well, with Flow's security context: checked with the token's account first
-        if (!$this->workspaceResolver->permissionsOf($workspace->contentRepository->id, $workspace->workspace->baseWorkspaceName, $caller->account)->write) {
+        if (!$this->workspaceResolver->permissionsOf($workspace->contentRepository->id, $workspace->workspace->baseWorkspaceName, $caller)->write) {
             return Forbidden::because(sprintf('You may not publish to the base workspace %s', $baseWorkspaceName));
         }
         $scope = $this->changeScopeOf($workspace, $selection->siteAggregateId, $selection->documentAggregateIds);
@@ -541,7 +540,7 @@ final readonly class Workspaces
         #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'Which changes to discard, all of them if left out')] WorkspaceDiscard $selection = new WorkspaceDiscard(),
     ): Schema\DiscardingResult|NotFound|Forbidden|WorkspaceConflict|UnprocessableContent {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -721,7 +720,7 @@ final readonly class Workspaces
         #[RequestBody(description: 'How to rebase, optional: with strategy fail if left out')] WorkspaceRebase $rebase = new WorkspaceRebase(),
     ): Schema\Workspace|NotFound|Forbidden|WorkspaceConflict|UnprocessableContent {
         $strategy = $rebase->strategy();
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -762,7 +761,7 @@ final readonly class Workspaces
         Schema\WorkspaceName $workspaceName,
         #[AuthContext] ApiCaller $caller,
     ): Schema\WorkspaceRoleAssignmentListing|NotFound|Forbidden {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -796,7 +795,7 @@ final readonly class Workspaces
         #[RequestBody(description: 'The role')] WorkspaceRoleAssign $assignment,
         #[AuthContext] ApiCaller $caller,
     ): Schema\WorkspaceRoleAssignment|NotFound|Forbidden|Conflict|UnprocessableContent {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -876,7 +875,7 @@ final readonly class Workspaces
         Schema\WorkspaceRoleSubjectId $subjectId,
         #[AuthContext] ApiCaller $caller,
     ): NotFound|Forbidden|UnprocessableContent|null {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -932,7 +931,7 @@ final readonly class Workspaces
 
     private function isCallersUser(Model\WorkspaceRoleSubject $subject, ApiCaller $caller): bool
     {
-        $user = $this->workspaceResolver->userOf($caller->account);
+        $user = $caller->user;
         return $user !== null && $subject->equals(Model\WorkspaceRoleSubject::createForUser($user->getId()));
     }
 
@@ -970,7 +969,7 @@ final readonly class Workspaces
         if ($query instanceof BadRequest) {
             return $query;
         }
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }
@@ -1019,7 +1018,7 @@ final readonly class Workspaces
         if ($query instanceof BadRequest) {
             return $query;
         }
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
+        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
         if ($workspace instanceof NotFound) {
             return $workspace;
         }

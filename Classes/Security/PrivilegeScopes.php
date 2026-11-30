@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Neos\Api\Security;
 
 use Neos\Flow\Annotations as Flow;
+use Neos\Flow\Security\Account;
 use Neos\Flow\Security\Policy\PolicyService;
 use Neos\OAuth\Domain\ScopeProvider;
 
@@ -24,6 +25,7 @@ final class PrivilegeScopes implements ScopeProvider
 
     public function __construct(
         private readonly PolicyService $policyService,
+        private readonly AccountPrivileges $accountPrivileges,
     ) {
     }
 
@@ -40,6 +42,23 @@ final class PrivilegeScopes implements ScopeProvider
     public function privilegeTargets(): array
     {
         return array_map(static fn (array $scope) => $scope['privilegeTarget'], $this->all());
+    }
+
+    /**
+     * The scopes whose ApiPrivilege targets the account's roles grant, sorted: what a token of the account could do,
+     * whatever scopes it has
+     *
+     * @return list<string>
+     */
+    public function grantedTo(Account $account): array
+    {
+        $roles = $this->accountPrivileges->rolesOf($account);
+        $scopes = array_keys(array_filter(
+            $this->privilegeTargets(),
+            fn (string $privilegeTarget) => $this->accountPrivileges->isGrantedForRoles($roles, $privilegeTarget),
+        ));
+        sort($scopes);
+        return $scopes;
     }
 
     /**
