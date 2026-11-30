@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.7] - 2026-11-26
+
+### Fixed
+
+- **Listing the descendants of a node no longer takes seconds on large sites.** `GET
+  /api/cr/{id}/nodes` with `filterByHierarchy` of type `descendantOf`, or without
+  `filterByHierarchy`, found its nodes with the content repository's tree walk, which
+  carries the properties of every node below the entry point along and filters only at
+  the end. Below a site with 25,000 nodes and large properties that took 4–5 seconds a
+  request, however few nodes matched, e.g. for Neos Studio's document search. The API now
+  finds the matching nodes of the subgraph first and keeps the ones below the entry
+  point: about 0.1 seconds for the same request. On MariaDB a string comparison in
+  `filterByProperty` is checked against the property alone first. Nodes, total and order
+  are the same as before: by `sort`, then by level and position below the entry point,
+  ties now in the order of the node aggregate ids. A content repository that doesn't use
+  the Doctrine DBAL adapter still gets the tree walk.
+
+## [2.0.6] - 2026-11-21
+
+### Fixed
+
+- **Content repositories without dimensions work again.** The dimension space point of a
+  site, node or change was written as `[]` there, which isn't the JSON object the schema
+  asks for. `GET /api/sites` and every operation returning a node or a change answered with
+  a 500, so Neos Studio could not load its sites. Such a point is now `{}`.
+
+## [2.0.5] - 2026-11-18
+
+### Fixed
+
+- **A domain without a scheme no longer breaks the sites endpoints.** The backend's Sites
+  module saves such a domain with the scheme `''` instead of `null`. The API answered
+  every request for its site with a 500, `GET /api/sites` included, so Neos Studio could
+  not load its sites. An empty scheme is now `scheme: null`, like a missing one. A scheme
+  written to the database directly is read case-insensitively (`HTTPS` is `https`), and
+  one that is neither http nor https is `scheme: null` too; the domain's `url` still shows
+  it as stored.
+
 ## [2.0.4] - 2026-11-17
 
 ### Security
@@ -336,7 +374,10 @@ Same code as [1.0].
   users, the user's own profile and password, and data sources. Every endpoint has a
   privilege of its own. Licensed under GPL-3.0.
 
-[Unreleased]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.4...HEAD
+[Unreleased]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.7...HEAD
+[2.0.7]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.6...2.0.7
+[2.0.6]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.5...2.0.6
+[2.0.5]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.4...2.0.5
 [2.0.4]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.3...2.0.4
 [2.0.3]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.2...2.0.3
 [2.0.2]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.1...2.0.2
