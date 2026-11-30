@@ -16,7 +16,6 @@ use Neos\Api\Shared\Response\UnprocessableContent;
 use Neos\Flow\Annotations as Flow;
 use Neos\Flow\Security;
 use Neos\Flow\Security\Cryptography\HashService;
-use Neos\Neos\Domain\Model;
 use Neos\Neos\Domain\Service\UserService;
 use Neos\OpenApi\Attributes\AuthContext;
 use Neos\OpenApi\Attributes\Operation;
@@ -142,19 +141,8 @@ final readonly class Me
         if ($user === null) {
             return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
         }
-        if (!$this->isPasswordOf($user, $change->currentPassword)) {
-            return UnprocessableContent::because('The current password is wrong');
-        }
-        // Neos.OAuth revokes the tokens of the user's accounts, but the one of this request
-        $this->userService->setUserPassword($user, $change->newPassword->value);
-        return null;
-    }
-
-    /**
-     * Whether one of the user's accounts logs in with the password
-     */
-    private function isPasswordOf(Model\User $user, string $password): bool
-    {
+        // one of the user's accounts must log in with the current password
+        $isCurrentPassword = false;
         foreach ($user->getAccounts() as $account) {
             /** @var Security\Account $account */
             $credentialsSource = $account->getCredentialsSource();
@@ -162,13 +150,19 @@ final readonly class Me
                 continue;
             }
             try {
-                if ($this->hashService->validatePassword($password, $credentialsSource)) {
-                    return true;
+                if ($this->hashService->validatePassword($change->currentPassword, $credentialsSource)) {
+                    $isCurrentPassword = true;
+                    break;
                 }
             } catch (\Throwable) {
                 // no password hash, e.g. of an account with another kind of credentials
             }
         }
-        return false;
+        if (!$isCurrentPassword) {
+            return UnprocessableContent::because('The current password is wrong');
+        }
+        // Neos.OAuth revokes the tokens of the user's accounts, but the one of this request
+        $this->userService->setUserPassword($user, $change->newPassword->value);
+        return null;
     }
 }
