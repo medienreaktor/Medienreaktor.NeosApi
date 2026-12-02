@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Caches;
 
+use Neos\Api\Endpoint\Caches\Response\CacheListingResponse;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Response\NotFoundResponse;
@@ -31,13 +32,9 @@ final readonly class Caches
             ApiAuthContextProvider::SCOPES => [ApiScopes::CACHES_READ],
         ],
     )]
-    public function list(): Schema\CacheListing
+    public function list(): CacheListingResponse
     {
-        $caches = [];
-        foreach ($this->configurations() as $identifier => $configuration) {
-            $caches[] = Schema\Cache::from($identifier, $configuration);
-        }
-        return Schema\CacheListing::from(new Schema\CacheList(...$caches));
+        return CacheListingResponse::from($this->configurations());
     }
 
     #[Operation(

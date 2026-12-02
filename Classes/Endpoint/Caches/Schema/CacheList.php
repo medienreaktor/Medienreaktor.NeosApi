@@ -25,6 +25,18 @@ final readonly class CacheList implements ProvidesSchema, \IteratorAggregate
         $this->caches = array_values($caches);
     }
 
+    /**
+     * @param array<string,array<string,mixed>> $configurations the caches' configurations by ID, each merged with the Default one
+     */
+    public static function from(array $configurations): self
+    {
+        $caches = [];
+        foreach ($configurations as $identifier => $configuration) {
+            $caches[] = Cache::from($identifier, $configuration);
+        }
+        return new self(...$caches);
+    }
+
     public static function schema(): Schema
     {
         static $schema = null;
