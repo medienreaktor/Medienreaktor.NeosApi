@@ -2,10 +2,11 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Endpoint\Me\Schema;
+namespace Neos\Api\Endpoint\Me\Response;
 
 use Neos\Api\Endpoint\Users\Schema\EmailAddress;
 use Neos\Api\Endpoint\Users\Schema\UserId;
+use Neos\Api\Shared\Response\SuccessfulTrait;
 use Neos\JsonSchema\Nullable;
 use Neos\JsonSchema\ObjectSchema;
 use Neos\JsonSchema\ProvidesSchema;
@@ -13,14 +14,17 @@ use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
 use Neos\JsonSchema\Support\ObjectProperties;
 use Neos\Neos\Domain\Model;
+use Neos\OpenApi\Response\ApiResponse;
 
 /**
  * The Neos user of an account and what it may change about itself
  *
  * The schema is written out, preferences is a map, which schematic can't discover from an array
  */
-final readonly class Profile implements ProvidesSchema
+final readonly class ProfileResponse implements ApiResponse, ProvidesSchema
 {
+    use SuccessfulTrait;
+
     /**
      * @param array<string, mixed> $preferences
      */

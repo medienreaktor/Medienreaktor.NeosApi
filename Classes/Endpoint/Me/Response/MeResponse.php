@@ -2,19 +2,25 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Endpoint\Me\Schema;
+namespace Neos\Api\Endpoint\Me\Response;
 
+use Neos\Api\Endpoint\Me\Schema\AccessTokenGrant;
+use Neos\Api\Endpoint\Me\Schema\ScopeList;
 use Neos\Api\Endpoint\Users\Schema\Account;
 use Neos\Api\Security\ApiCaller;
+use Neos\Api\Shared\Response\SuccessfulTrait;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
+use Neos\OpenApi\Response\ApiResponse;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
 /**
  * The account an access token acts as and what the token grants
  */
-final readonly class AuthenticatedToken implements ProvidesSchema
+final readonly class MeResponse implements ApiResponse, ProvidesSchema
 {
+    use SuccessfulTrait;
+
     /**
      * @param ScopeList $privileges the scopes whose privileges the account holds by its roles, sorted: what a token of the account could do with them, whatever scopes this one has, e.g. to show what the user may do
      */

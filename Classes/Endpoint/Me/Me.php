@@ -6,6 +6,8 @@ namespace Neos\Api\Endpoint\Me;
 
 use Neos\Api\Endpoint\Me\RequestBody\PasswordChange;
 use Neos\Api\Endpoint\Me\RequestBody\ProfileUpdate;
+use Neos\Api\Endpoint\Me\Response\MeResponse;
+use Neos\Api\Endpoint\Me\Response\ProfileResponse;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiCaller;
 use Neos\Api\Security\ApiScopes;
@@ -47,9 +49,9 @@ final readonly class Me
             ApiAuthContextProvider::SCOPES => [ApiScopes::ME_READ],
         ],
     )]
-    public function get(#[AuthContext] ApiCaller $caller): Schema\AuthenticatedToken
+    public function get(#[AuthContext] ApiCaller $caller): MeResponse
     {
-        return Schema\AuthenticatedToken::from($caller, $this->privilegeScopes->grantedTo($caller->account));
+        return MeResponse::from($caller, $this->privilegeScopes->grantedTo($caller->account));
     }
 
     #[Operation(
@@ -62,13 +64,13 @@ final readonly class Me
             ApiAuthContextProvider::SCOPES => [ApiScopes::ME_READ],
         ],
     )]
-    public function getProfile(#[AuthContext] ApiCaller $caller): Schema\Profile|NotFoundResponse
+    public function getProfile(#[AuthContext] ApiCaller $caller): ProfileResponse|NotFoundResponse
     {
         $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
         if (!$user instanceof User) {
             return NotFoundResponse::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
         }
-        return Schema\Profile::from($user);
+        return ProfileResponse::from($user);
     }
 
     #[Operation(
@@ -84,14 +86,14 @@ final readonly class Me
     public function updateProfile(
         #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'The fields and preferences to change')] ProfileUpdate $patch,
-    ): Schema\Profile|NotFoundResponse {
+    ): ProfileResponse|NotFoundResponse {
         $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
         if (!$user instanceof User) {
             return NotFoundResponse::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
         }
         $patch->applyTo($user);
         $this->userService->updateUser($user);
-        return Schema\Profile::from($user);
+        return ProfileResponse::from($user);
     }
 
     #[Operation(

@@ -115,7 +115,7 @@ class MeTest extends EndpointTestCase
         $document = self::json($response);
         self::assertSame([['oauth2' => ['me.read']]], $document['paths']['/me']['get']['security']);
         self::assertSame('oauth2', $document['components']['securitySchemes']['oauth2']['type']);
-        self::assertArrayHasKey('AuthenticatedToken', $document['components']['schemas']);
+        self::assertArrayHasKey('MeResponse', $document['components']['schemas']);
         self::assertSame([['oauth2' => ['me.read']]], $document['paths']['/me/profile']['get']['security']);
         self::assertSame([['oauth2' => ['me.update']]], $document['paths']['/me/profile']['patch']['security']);
         self::assertSame([['oauth2' => ['me.password']]], $document['paths']['/me/password']['put']['security']);
