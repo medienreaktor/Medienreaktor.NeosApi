@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\ContentRepositories;
 
+use Neos\Api\Endpoint\ContentRepositories\Response\ContentRepositoriesListingResponse;
+use Neos\Api\Endpoint\ContentRepositories\Response\ContentRepositoryResponse;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Response\NotFoundResponse;
@@ -35,9 +37,9 @@ final readonly class ContentRepositories
             ApiAuthContextProvider::SCOPES => [ApiScopes::CONTENTREPOSITORIES_READ],
         ],
     )]
-    public function list(): Schema\ContentRepositoryListing
+    public function list(): ContentRepositoriesListingResponse
     {
-        return Schema\ContentRepositoryListing::from($this->contentRepositoryRegistry->getContentRepositoryIds());
+        return ContentRepositoriesListingResponse::from($this->contentRepositoryRegistry->getContentRepositoryIds());
     }
 
     #[Operation(
@@ -53,7 +55,7 @@ final readonly class ContentRepositories
     public function get(
         Schema\ContentRepositoryId $contentRepositoryId,
         #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
-    ): Schema\ContentRepository|NotFoundResponse|ServerErrorResponse {
+    ): ContentRepositoryResponse|NotFoundResponse|ServerErrorResponse {
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
         } catch (ContentRepositoryNotFoundException $exception) {
@@ -61,6 +63,6 @@ final readonly class ContentRepositories
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        return Schema\ContentRepository::from($contentRepository);
+        return ContentRepositoryResponse::from($contentRepository);
     }
 }
