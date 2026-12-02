@@ -10,7 +10,7 @@ use Neos\Api\Endpoint\Assets\Schema\AssetType;
 use Neos\Api\Endpoint\AssetTags\Domain\AssetTagResolver;
 use Neos\Api\Endpoint\AssetTags\Schema\AssetTagId;
 use Neos\Api\Shared\Parameter\Sort;
-use Neos\Api\Shared\Response\BadRequest;
+use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\Media\Domain\Model\AssetSource\AssetProxyQueryResultInterface;
 use Neos\Media\Domain\Model\AssetSource\AssetProxyRepositoryInterface;
 use Neos\Media\Domain\Model\AssetSource\SupportsCollectionsInterface;
@@ -55,15 +55,15 @@ final readonly class AssetQuery
         bool $untagged,
         ?string $search,
         ?Sort $sort,
-    ): self|BadRequest {
+    ): self|BadRequestResponse {
         $search = $search !== null && trim($search) !== '' ? $search : null;
         if (count(array_filter([$search !== null, $tagId !== null, $untagged])) > 1) {
-            return BadRequest::because('search, filterByTag and filterByUntagged can\'t be combined');
+            return BadRequestResponse::because('search, filterByTag and filterByUntagged can\'t be combined');
         }
         $orderings = [];
         foreach ($sort?->fields() ?? [] as ['field' => $field, 'descending' => $descending]) {
             if (!isset(self::SORT_FIELDS[$field])) {
-                return BadRequest::because(sprintf('The assets can\'t be sorted by %s, only by %s', $field, implode(', ', array_keys(self::SORT_FIELDS))));
+                return BadRequestResponse::because(sprintf('The assets can\'t be sorted by %s, only by %s', $field, implode(', ', array_keys(self::SORT_FIELDS))));
             }
             $orderings[self::SORT_FIELDS[$field]] = $descending ? SupportsSortingInterface::ORDER_DESCENDING : SupportsSortingInterface::ORDER_ASCENDING;
         }
@@ -79,22 +79,22 @@ final readonly class AssetQuery
         AssetProxyRepositoryInterface $repository,
         AssetTagResolver $assetTagResolver,
         AssetCollectionResolver $assetCollectionResolver,
-    ): AssetProxyQueryResultInterface|BadRequest {
+    ): AssetProxyQueryResultInterface|BadRequestResponse {
         if (($this->tagId !== null || $this->untagged) && !$repository instanceof SupportsTaggingInterface) {
-            return BadRequest::because(sprintf('The asset source %s doesn\'t support tags', $assetSourceId));
+            return BadRequestResponse::because(sprintf('The asset source %s doesn\'t support tags', $assetSourceId));
         }
         if ($this->collectionId !== null && !$repository instanceof SupportsCollectionsInterface) {
-            return BadRequest::because(sprintf('The asset source %s doesn\'t support collections', $assetSourceId));
+            return BadRequestResponse::because(sprintf('The asset source %s doesn\'t support collections', $assetSourceId));
         }
         if ($this->orderings !== [] && !$repository instanceof SupportsSortingInterface) {
-            return BadRequest::because(sprintf('The asset source %s doesn\'t support sorting', $assetSourceId));
+            return BadRequestResponse::because(sprintf('The asset source %s doesn\'t support sorting', $assetSourceId));
         }
         $tag = $this->tagId !== null ? $assetTagResolver->resolveFilter($this->tagId) : null;
-        if ($tag instanceof BadRequest) {
+        if ($tag instanceof BadRequestResponse) {
             return $tag;
         }
         $collection = $this->collectionId !== null ? $assetCollectionResolver->resolveFilter($this->collectionId) : null;
-        if ($collection instanceof BadRequest) {
+        if ($collection instanceof BadRequestResponse) {
             return $collection;
         }
 

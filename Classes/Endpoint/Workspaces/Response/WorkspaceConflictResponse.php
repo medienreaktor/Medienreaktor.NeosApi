@@ -22,7 +22,7 @@ use Neos\OpenApi\Support\MediaTypeRange;
  * A 409 for a publish, discard or rebase whose changes conflict, with the conflicting changes and the documents done
  * before the conflict
  */
-final readonly class WorkspaceConflict implements ApiResponse
+final readonly class WorkspaceConflictResponse implements ApiResponse
 {
     private function __construct(
         private WorkspaceConflictProblem $problem,

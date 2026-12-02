@@ -11,9 +11,12 @@ use Neos\OpenApi\Support\HttpStatusCode;
 use Neos\OpenApi\Support\MediaTypeRange;
 
 /**
- * A parameter is malformed in a way its schema can't express, e.g. a node address that isn't valid JSON
+ * The caller may use the operation, but not on this resource or with these arguments, e.g. a workspace the account
+ * may not manage, or a rendering mode of the backend without backend access
+ *
+ * Only for rules an operation's security requirement can't express because they depend on an argument
  */
-final readonly class BadRequest implements ApiResponse
+final readonly class ForbiddenResponse implements ApiResponse
 {
     private function __construct(
         private ProblemDocument $problem,
@@ -22,17 +25,17 @@ final readonly class BadRequest implements ApiResponse
 
     public static function because(string $detail): self
     {
-        return new self(ProblemDocument::create(self::statusCode(), 'Bad request', $detail));
+        return new self(ProblemDocument::create(self::statusCode(), 'Forbidden', $detail));
     }
 
     public static function statusCode(): HttpStatusCode
     {
-        return HttpStatusCode::fromInteger(400);
+        return HttpStatusCode::fromInteger(403);
     }
 
     public static function description(): string
     {
-        return 'A parameter is malformed';
+        return 'The caller may not do this';
     }
 
     public static function bodyType(): TypeReference

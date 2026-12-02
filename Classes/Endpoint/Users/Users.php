@@ -7,7 +7,7 @@ namespace Neos\Api\Endpoint\Users;
 use Neos\Api\Endpoint\Users\RequestBody\UserCreate;
 use Neos\Api\Endpoint\Users\RequestBody\UserPasswordSet;
 use Neos\Api\Endpoint\Users\RequestBody\UserUpdate;
-use Neos\Api\Endpoint\Users\Response\UserCreated;
+use Neos\Api\Endpoint\Users\Response\UserCreatedResponse;
 use Neos\Api\Security\AccountPrivileges;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiCaller;
@@ -15,10 +15,10 @@ use Neos\Api\Security\ApiScopes;
 use Neos\Api\Security\PrivilegeScopes;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Offset;
-use Neos\Api\Shared\Response\Conflict;
-use Neos\Api\Shared\Response\Forbidden;
-use Neos\Api\Shared\Response\NotFound;
-use Neos\Api\Shared\Response\UnprocessableContent;
+use Neos\Api\Shared\Response\ConflictResponse;
+use Neos\Api\Shared\Response\ForbiddenResponse;
+use Neos\Api\Shared\Response\NotFoundResponse;
+use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Api\Shared\Schema\ListingLinks;
 use Neos\Api\Shared\Schema\ListingMeta;
 use Neos\Flow\Security\Account;
@@ -91,9 +91,9 @@ final readonly class Users
     public function create(
         #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'The user and its account')] UserCreate $newUser,
-    ): UserCreated|Conflict|Forbidden|UnprocessableContent {
+    ): UserCreatedResponse|ConflictResponse|ForbiddenResponse|UnprocessableContentResponse {
         if ($this->userService->getUser($newUser->username->value) !== null) {
-            return Conflict::because(sprintf('There is an account with the username %s already', $newUser->username->value));
+            return ConflictResponse::because(sprintf('There is an account with the username %s already', $newUser->username->value));
         }
         $roleError = $this->checkAssignable($caller->account, $newUser->roleIdentifiers());
         if ($roleError !== null) {
@@ -107,7 +107,7 @@ final readonly class Users
             $user,
             $newUser->roleIdentifiers(),
         );
-        return new UserCreated(Schema\User::from($user));
+        return new UserCreatedResponse(Schema\User::from($user));
     }
 
     #[Operation(
@@ -119,10 +119,10 @@ final readonly class Users
             ApiAuthContextProvider::SCOPES => [ApiScopes::USERS_READ],
         ],
     )]
-    public function get(Schema\UserId $userId): Schema\User|NotFound
+    public function get(Schema\UserId $userId): Schema\User|NotFoundResponse
     {
         $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
-        return $user instanceof Model\User ? Schema\User::from($user) : NotFound::because(sprintf('There is no user with the ID %s', $userId->value));
+        return $user instanceof Model\User ? Schema\User::from($user) : NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
     }
 
     #[Operation(
@@ -139,19 +139,19 @@ final readonly class Users
         #[AuthContext] ApiCaller $caller,
         Schema\UserId $userId,
         #[RequestBody(description: 'The properties to change')] UserUpdate $patch,
-    ): Schema\User|NotFound|Forbidden|UnprocessableContent {
+    ): Schema\User|NotFoundResponse|ForbiddenResponse|UnprocessableContentResponse {
         $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
         if (!$user instanceof Model\User) {
-            return NotFound::because(sprintf('There is no user with the ID %s', $userId->value));
+            return NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
         }
         if (!$this->accountPrivileges->mayManage($caller->account, $user)) {
-            return Forbidden::because('You can only manage users whose roles you have yourself');
+            return ForbiddenResponse::because('You can only manage users whose roles you have yourself');
         }
         $isCaller = in_array($caller->account, Schema\User::accountsOf($user), true);
         $roleIdentifiers = $patch->roleIdentifiers();
         if ($roleIdentifiers !== null) {
             if ($roleIdentifiers === []) {
-                return UnprocessableContent::because('A user needs at least one role');
+                return UnprocessableContentResponse::because('A user needs at least one role');
             }
             $roleError = $this->checkAssignable($caller->account, $roleIdentifiers);
             if ($roleError !== null) {
@@ -161,15 +161,15 @@ final readonly class Users
                 // as Neos' user module: don't lock yourself out
                 $newRoles = $this->accountPrivileges->rolesWith($roleIdentifiers);
                 if ($this->accountPrivileges->isAdministrator($caller->account) && !AccountPrivileges::includesAdministrator($newRoles)) {
-                    return UnprocessableContent::because(sprintf('You can\'t take away your own role %s', AccountPrivileges::ADMINISTRATOR_ROLE));
+                    return UnprocessableContentResponse::because(sprintf('You can\'t take away your own role %s', AccountPrivileges::ADMINISTRATOR_ROLE));
                 }
                 if (!$this->accountPrivileges->isGrantedForRoles($newRoles, $this->privilegeScopes->privilegeTargetOf(ApiScopes::USERS_UPDATE))) {
-                    return UnprocessableContent::because('You can\'t take away your own roles that let you change users');
+                    return UnprocessableContentResponse::because('You can\'t take away your own roles that let you change users');
                 }
             }
         }
         if ($patch->active === false && $isCaller) {
-            return UnprocessableContent::because('You can\'t deactivate yourself');
+            return UnprocessableContentResponse::because('You can\'t deactivate yourself');
         }
         $patch->applyTo($user);
         $this->userService->updateUser($user);
@@ -200,13 +200,13 @@ final readonly class Users
         #[AuthContext] ApiCaller $caller,
         Schema\UserId $userId,
         #[RequestBody(description: 'The new password')] UserPasswordSet $password,
-    ): NotFound|Forbidden|null {
+    ): NotFoundResponse|ForbiddenResponse|null {
         $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
         if (!$user instanceof Model\User) {
-            return NotFound::because(sprintf('There is no user with the ID %s', $userId->value));
+            return NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
         }
         if (!$this->accountPrivileges->mayManage($caller->account, $user)) {
-            return Forbidden::because('You can only manage users whose roles you have yourself');
+            return ForbiddenResponse::because('You can only manage users whose roles you have yourself');
         }
         // Neos.OAuth revokes the tokens of the user's accounts, but the one of this request
         $this->userService->setUserPassword($user, $password->newPassword->value);
@@ -223,17 +223,17 @@ final readonly class Users
             ApiAuthContextProvider::SCOPES => [ApiScopes::USERS_DELETE],
         ],
     )]
-    public function delete(#[AuthContext] ApiCaller $caller, Schema\UserId $userId): NotFound|Forbidden|Conflict|null
+    public function delete(#[AuthContext] ApiCaller $caller, Schema\UserId $userId): NotFoundResponse|ForbiddenResponse|ConflictResponse|null
     {
         $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
         if (!$user instanceof Model\User) {
-            return NotFound::because(sprintf('There is no user with the ID %s', $userId->value));
+            return NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
         }
         if (in_array($caller->account, Schema\User::accountsOf($user), true)) {
-            return Conflict::because('You can\'t delete your own user');
+            return ConflictResponse::because('You can\'t delete your own user');
         }
         if (!$this->accountPrivileges->mayManage($caller->account, $user)) {
-            return Forbidden::because('You can only manage users whose roles you have yourself');
+            return ForbiddenResponse::because('You can only manage users whose roles you have yourself');
         }
         $this->userService->deleteUser($user);
         return null;
@@ -245,16 +245,16 @@ final readonly class Users
      *
      * @param list<string> $roleIdentifiers
      */
-    private function checkAssignable(Account $account, array $roleIdentifiers): Forbidden|UnprocessableContent|null
+    private function checkAssignable(Account $account, array $roleIdentifiers): ForbiddenResponse|UnprocessableContentResponse|null
     {
         foreach ($roleIdentifiers as $roleIdentifier) {
             if (!$this->policyService->hasRole($roleIdentifier) || $this->policyService->getRole($roleIdentifier)->isAbstract()) {
-                return UnprocessableContent::because(sprintf('There is no role %s that can be assigned to an account', $roleIdentifier));
+                return UnprocessableContentResponse::because(sprintf('There is no role %s that can be assigned to an account', $roleIdentifier));
             }
         }
         $notAssignable = array_diff($roleIdentifiers, array_keys($this->accountPrivileges->assignableRoles($account)));
         if ($notAssignable !== []) {
-            return Forbidden::because(sprintf('You can only give users roles you have yourself, not %s', implode(', ', $notAssignable)));
+            return ForbiddenResponse::because(sprintf('You can only give users roles you have yourself, not %s', implode(', ', $notAssignable)));
         }
         return null;
     }

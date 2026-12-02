@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\AssetCollections\Response;
 
 use Neos\Api\Endpoint\AssetCollections\Schema\AssetCollection;
-use Neos\Api\Shared\Response\Created;
+use Neos\Api\Shared\Response\CreatedTrait;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
 /**
  * A 201 with the new asset collection and where to find it
  */
-final readonly class AssetCollectionCreated implements ApiResponseWithHeaders
+final readonly class AssetCollectionCreatedResponse implements ApiResponseWithHeaders
 {
-    use Created;
+    use CreatedTrait;
 
     public function __construct(
         private AssetCollection $assetCollection,

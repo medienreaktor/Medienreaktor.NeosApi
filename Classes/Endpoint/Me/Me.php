@@ -10,8 +10,8 @@ use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiCaller;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Security\PrivilegeScopes;
-use Neos\Api\Shared\Response\NotFound;
-use Neos\Api\Shared\Response\UnprocessableContent;
+use Neos\Api\Shared\Response\NotFoundResponse;
+use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Flow\Security;
 use Neos\Flow\Security\Authentication\Token\UsernamePassword;
 use Neos\Flow\Security\Authentication\TokenAndProviderFactoryInterface;
@@ -62,11 +62,11 @@ final readonly class Me
             ApiAuthContextProvider::SCOPES => [ApiScopes::ME_READ],
         ],
     )]
-    public function getProfile(#[AuthContext] ApiCaller $caller): Schema\Profile|NotFound
+    public function getProfile(#[AuthContext] ApiCaller $caller): Schema\Profile|NotFoundResponse
     {
         $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
         if (!$user instanceof User) {
-            return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
+            return NotFoundResponse::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
         }
         return Schema\Profile::from($user);
     }
@@ -84,10 +84,10 @@ final readonly class Me
     public function updateProfile(
         #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'The fields and preferences to change')] ProfileUpdate $patch,
-    ): Schema\Profile|NotFound {
+    ): Schema\Profile|NotFoundResponse {
         $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
         if (!$user instanceof User) {
-            return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
+            return NotFoundResponse::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
         }
         $patch->applyTo($user);
         $this->userService->updateUser($user);
@@ -107,10 +107,10 @@ final readonly class Me
     public function changePassword(
         #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'The current password and the new one')] PasswordChange $change,
-    ): NotFound|UnprocessableContent|null {
+    ): NotFoundResponse|UnprocessableContentResponse|null {
         $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
         if (!$user instanceof User) {
-            return NotFound::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
+            return NotFoundResponse::because(sprintf('The account %s belongs to no Neos user', $caller->account->getAccountIdentifier()));
         }
         // the accounts setUserPassword() changes, those of providers with a username and password token, must include
         // an active one that logs in with the current password, as Flow's PersistedUsernamePasswordProvider checks it
@@ -136,7 +136,7 @@ final readonly class Me
             }
         }
         if (!$isCurrentPassword) {
-            return UnprocessableContent::because('The current password is wrong');
+            return UnprocessableContentResponse::because('The current password is wrong');
         }
         // Neos.OAuth revokes the tokens of the user's accounts, but the one of this request
         $this->userService->setUserPassword($user, $change->newPassword->value);

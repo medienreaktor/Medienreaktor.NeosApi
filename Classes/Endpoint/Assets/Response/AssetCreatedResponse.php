@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Assets\Response;
 
 use Neos\Api\Endpoint\Assets\Schema\Asset;
-use Neos\Api\Shared\Response\Created;
+use Neos\Api\Shared\Response\CreatedTrait;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
@@ -13,9 +13,9 @@ use Neos\OpenApi\Response\ApiResponseWithHeaders;
  * A 201 with the new asset of neos (uploaded, imported or a variant) and where to find it. The operations answer an
  * asset that existed already (the same file, imported before, the same crop) with a plain Asset, a 200
  */
-final readonly class AssetCreated implements ApiResponseWithHeaders
+final readonly class AssetCreatedResponse implements ApiResponseWithHeaders
 {
-    use Created;
+    use CreatedTrait;
 
     /**
      * @param string $location the asset's URI relative to the request URI, which differs per operation

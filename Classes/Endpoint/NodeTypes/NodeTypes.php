@@ -9,8 +9,8 @@ use Neos\Api\Infrastructure\ContentRepository\ContentRepositoryFinder;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\IncludePaths;
-use Neos\Api\Shared\Response\BadRequest;
-use Neos\Api\Shared\Response\NotFound;
+use Neos\Api\Shared\Response\BadRequestResponse;
+use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Api\Shared\Schema\AcceptLanguage;
 use Neos\ContentRepository\Core;
 use Neos\Flow\Annotations as Flow;
@@ -58,7 +58,7 @@ final readonly class NodeTypes
         #[Parameter(in: 'query', description: 'What to include beyond the node types\' own fields, comma-separated: properties, references, configuration, allowedChildNodeTypes, tetheredChildNodes')]
         ?IncludePaths $include = null,
         #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
-    ): Schema\NodeTypeListing|NotFound|BadRequest {
+    ): Schema\NodeTypeListing|NotFoundResponse|BadRequestResponse {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
         if ($unsupported !== null) {
@@ -66,11 +66,11 @@ final readonly class NodeTypes
         }
         $nodeTypeManager = $this->nodeTypeManager($contentRepositoryId);
         if ($nodeTypeManager === null) {
-            return NotFound::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
         }
         $superType = $filterBySuperType;
         if ($superType !== null && !$nodeTypeManager->hasNodeType($superType->value)) {
-            return BadRequest::because(sprintf('There is no node type %s', $superType->value));
+            return BadRequestResponse::because(sprintf('There is no node type %s', $superType->value));
         }
         $nodeTypes = $nodeTypeManager->getNodeTypes();
         if ($superType !== null) {
@@ -121,14 +121,14 @@ final readonly class NodeTypes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\NodeTypeName $nodeTypeName,
         #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
-    ): Schema\NodeType|NotFound {
+    ): Schema\NodeType|NotFoundResponse {
         $nodeTypeManager = $this->nodeTypeManager($contentRepositoryId);
         if ($nodeTypeManager === null) {
-            return NotFound::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
         }
         $nodeType = $nodeTypeManager->getNodeType($nodeTypeName->value);
         if ($nodeType === null) {
-            return NotFound::because(sprintf('There is no node type %s', $nodeTypeName->value));
+            return NotFoundResponse::because(sprintf('There is no node type %s', $nodeTypeName->value));
         }
         return Schema\NodeType::from(
             $nodeType,

@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\AssetTags\Response;
 
 use Neos\Api\Endpoint\AssetTags\Schema\AssetTag;
-use Neos\Api\Shared\Response\Created;
+use Neos\Api\Shared\Response\CreatedTrait;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
 /**
  * A 201 with the new asset tag and where to find it
  */
-final readonly class AssetTagCreated implements ApiResponseWithHeaders
+final readonly class AssetTagCreatedResponse implements ApiResponseWithHeaders
 {
-    use Created;
+    use CreatedTrait;
 
     public function __construct(
         private AssetTag $assetTag,

@@ -16,7 +16,7 @@ use Neos\OpenApi\Support\MediaTypeRange;
  * Not a plain return type: the data is free-form, so there is no class to instantiate, the decoded JSON passes the
  * ViewData schema as it is
  */
-final readonly class RenderedView implements ApiResponse
+final readonly class RenderedViewResponse implements ApiResponse
 {
     /**
      * @param array<string, mixed>|\stdClass $data an empty object as \stdClass, so it is encoded as {}

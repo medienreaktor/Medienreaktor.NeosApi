@@ -12,8 +12,8 @@ use Neos\Api\Endpoint\Assets\Domain\AssetResolver;
 use Neos\Api\Endpoint\Assets\Domain\AssetUpload;
 use Neos\Api\Endpoint\Assets\RequestBody\AssetUpdate;
 use Neos\Api\Endpoint\Assets\RequestBody\AssetVariantCreate;
-use Neos\Api\Endpoint\Assets\Response\AssetCreated;
-use Neos\Api\Endpoint\Assets\Response\AssetImportFailed;
+use Neos\Api\Endpoint\Assets\Response\AssetCreatedResponse;
+use Neos\Api\Endpoint\Assets\Response\AssetImportFailedResponse;
 use Neos\Api\Endpoint\AssetTags;
 use Neos\Api\Endpoint\AssetTags\Domain\AssetTagResolver;
 use Neos\Api\Endpoint\Nodes;
@@ -26,10 +26,10 @@ use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Offset;
 use Neos\Api\Shared\Parameter\Sort;
-use Neos\Api\Shared\Response\BadRequest;
-use Neos\Api\Shared\Response\Conflict;
-use Neos\Api\Shared\Response\NotFound;
-use Neos\Api\Shared\Response\UnprocessableContent;
+use Neos\Api\Shared\Response\BadRequestResponse;
+use Neos\Api\Shared\Response\ConflictResponse;
+use Neos\Api\Shared\Response\NotFoundResponse;
+use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Api\Shared\Schema\ListingLinks;
 use Neos\Api\Shared\Schema\ListingMeta;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindClosestNodeFilter;
@@ -125,19 +125,19 @@ final readonly class Assets
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
-    ): Schema\PaginatedAssetListing|BadRequest|NotFound {
+    ): Schema\PaginatedAssetListing|BadRequestResponse|NotFoundResponse {
         $offset ??= Offset::none();
         $limit ??= Limit::default();
         $assetSource = $this->assetResolver->resolveAssetSource($assetSourceId);
-        if ($assetSource instanceof NotFound) {
+        if ($assetSource instanceof NotFoundResponse) {
             return $assetSource;
         }
         $query = AssetQuery::create($filterByAssetType, $filterByCollection, $filterByTag, $filterByUntagged, $search, $sort);
-        if ($query instanceof BadRequest) {
+        if ($query instanceof BadRequestResponse) {
             return $query;
         }
         $result = $query->find($assetSourceId->value, $this->assetSourceFinder->repository($assetSource), $this->assetTagResolver, $this->assetCollectionResolver);
-        if ($result instanceof BadRequest) {
+        if ($result instanceof BadRequestResponse) {
             return $result;
         }
 
@@ -162,7 +162,7 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_READ],
         ],
     )]
-    public function get(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): Schema\Asset|NotFound
+    public function get(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): Schema\Asset|NotFoundResponse
     {
         $proxy = $this->assetResolver->resolveAsset($assetSourceId, $assetId);
         return $proxy instanceof AssetProxyInterface ? $this->asset($proxy) : $proxy;
@@ -178,7 +178,7 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_READ, ApiScopes::NODES_READ],
         ],
     )]
-    public function listUsages(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): Schema\AssetUsageListing|NotFound
+    public function listUsages(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): Schema\AssetUsageListing|NotFoundResponse
     {
         $proxy = $this->assetResolver->resolveAsset($assetSourceId, $assetId);
         if (!$proxy instanceof AssetProxyInterface) {
@@ -209,7 +209,7 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_READ],
         ],
     )]
-    public function listVariants(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): Schema\AssetListing|NotFound
+    public function listVariants(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): Schema\AssetListing|NotFoundResponse
     {
         $proxy = $this->assetResolver->resolveAsset($assetSourceId, $assetId);
         if (!$proxy instanceof AssetProxyInterface) {
@@ -239,17 +239,17 @@ final readonly class Assets
         Schema\AssetSourceId $assetSourceId,
         Schema\AssetId $assetId,
         #[RequestBody(description: 'The metadata to change')] AssetUpdate $patch,
-    ): Schema\Asset|NotFound|UnprocessableContent {
+    ): Schema\Asset|NotFoundResponse|UnprocessableContentResponse {
         $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
         if (!$asset instanceof Model\Asset) {
             return $asset;
         }
         $tags = $this->assetTagResolver->resolveReferences($patch->tagIds ?? []);
-        if ($tags instanceof UnprocessableContent) {
+        if ($tags instanceof UnprocessableContentResponse) {
             return $tags;
         }
         $collections = $this->assetCollectionResolver->resolveReferences($patch->collectionIds ?? []);
-        if ($collections instanceof UnprocessableContent) {
+        if ($collections instanceof UnprocessableContentResponse) {
             return $collections;
         }
         $patch->applyTo($asset);
@@ -283,7 +283,7 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_DELETE],
         ],
     )]
-    public function delete(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): NotFound|Conflict|UnprocessableContent|null
+    public function delete(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): NotFoundResponse|ConflictResponse|UnprocessableContentResponse|null
     {
         $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
         if (!$asset instanceof Model\Asset) {
@@ -312,14 +312,14 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_UPDATE],
         ],
     )]
-    public function tag(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetTags\Schema\AssetTagId $assetTagId): Schema\Asset|NotFound|UnprocessableContent
+    public function tag(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetTags\Schema\AssetTagId $assetTagId): Schema\Asset|NotFoundResponse|UnprocessableContentResponse
     {
         $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
         if (!$asset instanceof Model\Asset) {
             return $asset;
         }
         $tag = $this->assetTagResolver->resolve($assetTagId);
-        if ($tag instanceof NotFound) {
+        if ($tag instanceof NotFoundResponse) {
             return $tag;
         }
         return $asset->addTag($tag) ? $this->changed($asset) : $this->neosAsset($asset);
@@ -335,15 +335,15 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_UPDATE],
         ],
     )]
-    public function untag(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetTags\Schema\AssetTagId $assetTagId): Schema\Asset|NotFound|UnprocessableContent
+    public function untag(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetTags\Schema\AssetTagId $assetTagId): Schema\Asset|NotFoundResponse|UnprocessableContentResponse
     {
         $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
         if (!$asset instanceof Model\Asset) {
             return $asset;
         }
         $tag = $this->assetTagResolver->resolve($assetTagId);
-        if ($tag instanceof NotFound || !$asset->removeTag($tag)) {
-            return NotFound::because(sprintf('The asset has no tag with the ID %s', $assetTagId->value));
+        if ($tag instanceof NotFoundResponse || !$asset->removeTag($tag)) {
+            return NotFoundResponse::because(sprintf('The asset has no tag with the ID %s', $assetTagId->value));
         }
         return $this->changed($asset);
     }
@@ -358,14 +358,14 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_UPDATE],
         ],
     )]
-    public function addToCollection(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetCollections\Schema\AssetCollectionId $assetCollectionId): Schema\Asset|NotFound|UnprocessableContent
+    public function addToCollection(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetCollections\Schema\AssetCollectionId $assetCollectionId): Schema\Asset|NotFoundResponse|UnprocessableContentResponse
     {
         $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
         if (!$asset instanceof Model\Asset) {
             return $asset;
         }
         $collection = $this->assetCollectionResolver->resolve($assetCollectionId);
-        if ($collection instanceof NotFound) {
+        if ($collection instanceof NotFoundResponse) {
             return $collection;
         }
         $collections = $asset->getAssetCollections()->toArray();
@@ -386,7 +386,7 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_UPDATE],
         ],
     )]
-    public function removeFromCollection(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetCollections\Schema\AssetCollectionId $assetCollectionId): Schema\Asset|NotFound|UnprocessableContent
+    public function removeFromCollection(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetCollections\Schema\AssetCollectionId $assetCollectionId): Schema\Asset|NotFoundResponse|UnprocessableContentResponse
     {
         $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
         if (!$asset instanceof Model\Asset) {
@@ -394,8 +394,8 @@ final readonly class Assets
         }
         $collection = $this->assetCollectionResolver->resolve($assetCollectionId);
         $collections = $asset->getAssetCollections()->toArray();
-        if ($collection instanceof NotFound || !in_array($collection, $collections, true)) {
-            return NotFound::because(sprintf('The asset is in no asset collection with the ID %s', $assetCollectionId->value));
+        if ($collection instanceof NotFoundResponse || !in_array($collection, $collections, true)) {
+            return NotFoundResponse::because(sprintf('The asset is in no asset collection with the ID %s', $assetCollectionId->value));
         }
         $asset->setAssetCollections(new ArrayCollection(array_values(array_filter($collections, static fn (Model\AssetCollection $other) => $other !== $collection))));
         return $this->changed($asset);
@@ -411,14 +411,14 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_CREATE],
         ],
     )]
-    public function create(Schema\AssetSourceId $assetSourceId, ServerRequestInterface $request): AssetCreated|Schema\Asset|BadRequest|NotFound|UnprocessableContent
+    public function create(Schema\AssetSourceId $assetSourceId, ServerRequestInterface $request): AssetCreatedResponse|Schema\Asset|BadRequestResponse|NotFoundResponse|UnprocessableContentResponse
     {
         $assetSource = $this->assetResolver->resolveAssetSource($assetSourceId);
-        if ($assetSource instanceof NotFound) {
+        if ($assetSource instanceof NotFoundResponse) {
             return $assetSource;
         }
         if (!AssetSourceFinder::isNeos($assetSource)) {
-            return UnprocessableContent::because(sprintf('The asset source %s takes no uploads, only neos does', $assetSourceId->value));
+            return UnprocessableContentResponse::because(sprintf('The asset source %s takes no uploads, only neos does', $assetSourceId->value));
         }
         $upload = AssetUpload::fromForm(MultipartForm::from($request), $this->assetTagResolver, $this->assetCollectionResolver);
         if (!$upload instanceof AssetUpload) {
@@ -444,7 +444,7 @@ final readonly class Assets
         $upload->applyTo($asset);
         $this->assetRepository->add($asset);
         $this->persistenceManager->persistAll();
-        return AssetCreated::uploaded($this->neosAsset($asset));
+        return AssetCreatedResponse::uploaded($this->neosAsset($asset));
     }
 
     #[Operation(
@@ -457,7 +457,7 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_UPDATE],
         ],
     )]
-    public function replaceFile(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, ServerRequestInterface $request): Schema\Asset|NotFound|BadRequest|UnprocessableContent
+    public function replaceFile(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, ServerRequestInterface $request): Schema\Asset|NotFoundResponse|BadRequestResponse|UnprocessableContentResponse
     {
         $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
         if (!$asset instanceof Model\Asset) {
@@ -466,22 +466,22 @@ final readonly class Assets
         $form = MultipartForm::from($request);
         $file = $form->file('file');
         if ($file === null) {
-            return BadRequest::because($form->uploadError('file'));
+            return BadRequestResponse::because($form->uploadError('file'));
         }
         try {
             $keepOriginalFilename = $form->bool('keepOriginalFilename', false);
             $generateRedirects = $form->bool('generateRedirects', true);
         } catch (\UnexpectedValueException $exception) {
-            return BadRequest::because($exception->getMessage());
+            return BadRequestResponse::because($exception->getMessage());
         }
         if ($asset instanceof Model\ImageVariant) {
-            return UnprocessableContent::because('An image variant has no file of its own, replace the file of its original image (originalAssetId)');
+            return UnprocessableContentResponse::because('An image variant has no file of its own, replace the file of its original image (originalAssetId)');
         }
         // a PDF in place of an image would break every rendering of it. Flow takes the media type from the filename
         $currentType = MediaTypes::parseMediaType($asset->getMediaType())['type'];
         $newMediaType = MediaTypes::getMediaTypeFromFilename($file->getClientFilename() ?? '');
         if (in_array($currentType, ['image', 'audio', 'video'], true) && MediaTypes::parseMediaType($newMediaType)['type'] !== $currentType) {
-            return UnprocessableContent::because(sprintf('An asset of the type %s can only be replaced by another %s file, not by %s', $currentType, $currentType, $newMediaType));
+            return UnprocessableContentResponse::because(sprintf('An asset of the type %s can only be replaced by another %s file, not by %s', $currentType, $currentType, $newMediaType));
         }
         $resource = $this->importResource($file);
         $unreadable = $this->unreadableImage($resource);
@@ -506,23 +506,23 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_CREATE],
         ],
     )]
-    public function import(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): AssetCreated|Schema\Asset|NotFound|UnprocessableContent|AssetImportFailed
+    public function import(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): AssetCreatedResponse|Schema\Asset|NotFoundResponse|UnprocessableContentResponse|AssetImportFailedResponse
     {
         $proxy = $this->assetResolver->resolveAsset($assetSourceId, $assetId);
-        if ($proxy instanceof NotFound) {
+        if ($proxy instanceof NotFoundResponse) {
             return $proxy;
         }
         if (!$proxy instanceof HasRemoteOriginalInterface) {
-            return UnprocessableContent::because(sprintf('The assets of the asset source %s are local, there is nothing to import', $assetSourceId->value));
+            return UnprocessableContentResponse::because(sprintf('The assets of the asset source %s are local, there is nothing to import', $assetSourceId->value));
         }
         $importedBefore = $proxy->getLocalAssetIdentifier() !== null;
         try {
             $importedAsset = $this->assetSourceService->importAsset($assetSourceId->value, $assetId->value);
         } catch (AssetSourceServiceException $exception) {
-            return UnprocessableContent::because($exception->getMessage());
+            return UnprocessableContentResponse::because($exception->getMessage());
         } catch (ResourceException | AssetSourceConnectionExceptionInterface | ImageFileException) {
             // Neos logs the details
-            return AssetImportFailed::because(sprintf('The asset source %s didn\'t deliver the file of the asset %s', $assetSourceId->value, $assetId->value));
+            return AssetImportFailedResponse::because(sprintf('The asset source %s didn\'t deliver the file of the asset %s', $assetSourceId->value, $assetId->value));
         }
         $localAsset = $this->assetRepository->findByIdentifier($importedAsset->getLocalAssetIdentifier());
         if (!$localAsset instanceof Model\Asset) {
@@ -534,7 +534,7 @@ final readonly class Assets
         }
         $this->persistenceManager->persistAll();
         $asset = $this->neosAsset($localAsset);
-        return $importedBefore ? $asset : AssetCreated::imported($asset);
+        return $importedBefore ? $asset : AssetCreatedResponse::imported($asset);
     }
 
     #[Operation(
@@ -551,20 +551,20 @@ final readonly class Assets
         Schema\AssetSourceId $assetSourceId,
         Schema\AssetId $assetId,
         #[RequestBody(description: 'The crop')] AssetVariantCreate $newVariant,
-    ): AssetCreated|Schema\Asset|NotFound|UnprocessableContent {
+    ): AssetCreatedResponse|Schema\Asset|NotFoundResponse|UnprocessableContentResponse {
         $image = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
         if (!$image instanceof Model\Asset) {
             return $image;
         }
         if ($image instanceof Model\ImageVariant) {
-            return UnprocessableContent::because('The asset is an image variant, create the variant from its original image (originalAssetId)');
+            return UnprocessableContentResponse::because('The asset is an image variant, create the variant from its original image (originalAssetId)');
         }
         if (!$image instanceof Model\Image) {
-            return UnprocessableContent::because('Only images have variants');
+            return UnprocessableContentResponse::because('Only images have variants');
         }
         $crop = $newVariant->crop;
         if ($crop->x + $crop->width > $image->getWidth() || $crop->y + $crop->height > $image->getHeight()) {
-            return UnprocessableContent::because(sprintf('The crop isn\'t inside the image of %d×%d pixels', $image->getWidth(), $image->getHeight()));
+            return UnprocessableContentResponse::because(sprintf('The crop isn\'t inside the image of %d×%d pixels', $image->getWidth(), $image->getHeight()));
         }
         foreach ($image->getVariants() as $variant) {
             if ($variant->getPresetIdentifier() === null && count($variant->getAdjustments()) === 1 && Schema\CropRectangle::from($variant) == $crop) {
@@ -575,7 +575,7 @@ final readonly class Assets
         $newVariant->applyTo($variant);
         $this->assetRepository->add($variant);
         $this->persistenceManager->persistAll();
-        return AssetCreated::variant($this->neosAsset($variant));
+        return AssetCreatedResponse::variant($this->neosAsset($variant));
     }
 
     /**
@@ -615,7 +615,7 @@ final readonly class Assets
      * A file whose name says image (Flow takes the media type from it) but that can't be read as one would make the
      * Image throw: the 422, and the imported file is deleted again. Null for a readable image and other files
      */
-    private function unreadableImage(PersistentResource $resource): ?UnprocessableContent
+    private function unreadableImage(PersistentResource $resource): ?UnprocessableContentResponse
     {
         if (!str_starts_with($resource->getMediaType(), 'image/')) {
             return null;
@@ -625,7 +625,7 @@ final readonly class Assets
             return null;
         } catch (ImageFileException) {
             $this->resourceManager->deleteResource($resource);
-            return UnprocessableContent::because(sprintf('The file %s isn\'t an image that can be read, though its name says so', $resource->getFilename()));
+            return UnprocessableContentResponse::because(sprintf('The file %s isn\'t an image that can be read, though its name says so', $resource->getFilename()));
         }
     }
 
@@ -641,9 +641,9 @@ final readonly class Assets
         return hash_final($hash);
     }
 
-    private static function inUse(): Conflict
+    private static function inUse(): ConflictResponse
     {
-        return Conflict::because('The asset is in use, see listAssetUsages');
+        return ConflictResponse::because('The asset is in use, see listAssetUsages');
     }
 
     /**

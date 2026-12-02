@@ -6,9 +6,9 @@ namespace Neos\Api\Endpoint\AssetTags\Domain;
 
 use Neos\Api\Endpoint\AssetTags\Schema\AssetTagId;
 use Neos\Api\Infrastructure\Media\AssetTagFinder;
-use Neos\Api\Shared\Response\BadRequest;
-use Neos\Api\Shared\Response\NotFound;
-use Neos\Api\Shared\Response\UnprocessableContent;
+use Neos\Api\Shared\Response\BadRequestResponse;
+use Neos\Api\Shared\Response\NotFoundResponse;
+use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Flow\Annotations as Flow;
 use Neos\Media\Domain\Model;
 
@@ -27,31 +27,31 @@ final readonly class AssetTagResolver
     /**
      * The tag of the path
      */
-    public function resolve(AssetTagId $assetTagId): Model\Tag|NotFound
+    public function resolve(AssetTagId $assetTagId): Model\Tag|NotFoundResponse
     {
-        return $this->assetTagFinder->find($assetTagId->value) ?? NotFound::because(self::noTag($assetTagId));
+        return $this->assetTagFinder->find($assetTagId->value) ?? NotFoundResponse::because(self::noTag($assetTagId));
     }
 
     /**
      * A tag the body refers to
      */
-    public function resolveReference(AssetTagId $assetTagId): Model\Tag|UnprocessableContent
+    public function resolveReference(AssetTagId $assetTagId): Model\Tag|UnprocessableContentResponse
     {
-        return $this->assetTagFinder->find($assetTagId->value) ?? UnprocessableContent::because(self::noTag($assetTagId));
+        return $this->assetTagFinder->find($assetTagId->value) ?? UnprocessableContentResponse::because(self::noTag($assetTagId));
     }
 
     /**
      * The tags the body refers to, each once, or the 422 for the first unknown one
      *
      * @param iterable<AssetTagId> $assetTagIds
-     * @return list<Model\Tag>|UnprocessableContent
+     * @return list<Model\Tag>|UnprocessableContentResponse
      */
-    public function resolveReferences(iterable $assetTagIds): array|UnprocessableContent
+    public function resolveReferences(iterable $assetTagIds): array|UnprocessableContentResponse
     {
         $tags = [];
         foreach ($assetTagIds as $assetTagId) {
             $tag = $this->resolveReference($assetTagId);
-            if ($tag instanceof UnprocessableContent) {
+            if ($tag instanceof UnprocessableContentResponse) {
                 return $tag;
             }
             $tags[spl_object_id($tag)] = $tag;
@@ -62,9 +62,9 @@ final readonly class AssetTagResolver
     /**
      * The tag a query parameter filters by
      */
-    public function resolveFilter(AssetTagId $assetTagId): Model\Tag|BadRequest
+    public function resolveFilter(AssetTagId $assetTagId): Model\Tag|BadRequestResponse
     {
-        return $this->assetTagFinder->find($assetTagId->value) ?? BadRequest::because(self::noTag($assetTagId));
+        return $this->assetTagFinder->find($assetTagId->value) ?? BadRequestResponse::because(self::noTag($assetTagId));
     }
 
     private static function noTag(AssetTagId $assetTagId): string

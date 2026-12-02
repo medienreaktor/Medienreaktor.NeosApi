@@ -7,11 +7,11 @@ namespace Neos\Api\Endpoint\AssetCollections;
 use Neos\Api\Endpoint\AssetCollections\Domain\AssetCollectionResolver;
 use Neos\Api\Endpoint\AssetCollections\RequestBody\AssetCollectionCreate;
 use Neos\Api\Endpoint\AssetCollections\RequestBody\AssetCollectionUpdate;
-use Neos\Api\Endpoint\AssetCollections\Response\AssetCollectionCreated;
+use Neos\Api\Endpoint\AssetCollections\Response\AssetCollectionCreatedResponse;
 use Neos\Api\Infrastructure\Media\AssetCollectionFinder;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
-use Neos\Api\Shared\Response\NotFound;
+use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Media\Domain\Model;
 use Neos\Media\Domain\Repository\AssetCollectionRepository;
@@ -64,11 +64,11 @@ final readonly class AssetCollections
     )]
     public function create(
         #[RequestBody(description: 'The collection')] AssetCollectionCreate $newAssetCollection,
-    ): AssetCollectionCreated {
+    ): AssetCollectionCreatedResponse {
         $assetCollection = new Model\AssetCollection($newAssetCollection->title->value);
         $this->assetCollectionRepository->add($assetCollection);
         $this->persistenceManager->persistAll();
-        return new AssetCollectionCreated($this->assetCollection($assetCollection));
+        return new AssetCollectionCreatedResponse($this->assetCollection($assetCollection));
     }
 
     #[Operation(
@@ -80,7 +80,7 @@ final readonly class AssetCollections
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETCOLLECTIONS_READ],
         ],
     )]
-    public function get(Schema\AssetCollectionId $assetCollectionId): Schema\AssetCollection|NotFound
+    public function get(Schema\AssetCollectionId $assetCollectionId): Schema\AssetCollection|NotFoundResponse
     {
         $assetCollection = $this->assetCollectionResolver->resolve($assetCollectionId);
         return $assetCollection instanceof Model\AssetCollection ? $this->assetCollection($assetCollection) : $assetCollection;
@@ -99,9 +99,9 @@ final readonly class AssetCollections
     public function update(
         Schema\AssetCollectionId $assetCollectionId,
         #[RequestBody(description: 'The properties to change')] AssetCollectionUpdate $patch,
-    ): Schema\AssetCollection|NotFound {
+    ): Schema\AssetCollection|NotFoundResponse {
         $assetCollection = $this->assetCollectionResolver->resolve($assetCollectionId);
-        if ($assetCollection instanceof NotFound) {
+        if ($assetCollection instanceof NotFoundResponse) {
             return $assetCollection;
         }
         $patch->applyTo($assetCollection);
@@ -120,10 +120,10 @@ final readonly class AssetCollections
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETCOLLECTIONS_DELETE],
         ],
     )]
-    public function delete(Schema\AssetCollectionId $assetCollectionId): ?NotFound
+    public function delete(Schema\AssetCollectionId $assetCollectionId): ?NotFoundResponse
     {
         $assetCollection = $this->assetCollectionResolver->resolve($assetCollectionId);
-        if ($assetCollection instanceof NotFound) {
+        if ($assetCollection instanceof NotFoundResponse) {
             return $assetCollection;
         }
         // the site's reference would keep it from being deleted

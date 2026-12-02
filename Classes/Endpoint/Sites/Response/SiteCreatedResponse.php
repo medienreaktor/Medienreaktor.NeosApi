@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Sites\Response;
 
 use Neos\Api\Endpoint\Sites\Schema\Site;
-use Neos\Api\Shared\Response\Created;
+use Neos\Api\Shared\Response\CreatedTrait;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
 /**
  * A 201 with the new site and where to find it
  */
-final readonly class SiteCreated implements ApiResponseWithHeaders
+final readonly class SiteCreatedResponse implements ApiResponseWithHeaders
 {
-    use Created;
+    use CreatedTrait;
 
     public function __construct(
         private Site $site,

@@ -14,7 +14,7 @@ use Neos\OpenApi\Support\MediaTypeRange;
  * The request is well-formed, but can't be applied: it refers to something that doesn't exist (an unknown role), or a
  * rule of the resource forbids it (a root workspace can't be deleted)
  */
-final readonly class UnprocessableContent implements ApiResponse
+final readonly class UnprocessableContentResponse implements ApiResponse
 {
     private function __construct(
         private ProblemDocument $problem,

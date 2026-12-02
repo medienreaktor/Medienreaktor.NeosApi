@@ -472,7 +472,7 @@ class SitesTest extends ContentRepositoryTestCase
         self::assertSame('#/components/schemas/Domain', $document['paths']['/sites/{siteNodeName}/domains']['post']['responses'][201]['content']['application/json']['schema']['$ref']);
         self::assertArrayHasKey('Location', $document['paths']['/sites/{siteNodeName}/domains']['post']['responses'][201]['headers']);
         self::assertSame('#/components/schemas/Domain', $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['patch']['responses'][200]['content']['application/json']['schema']['$ref']);
-        // no 204 yet: neos/openapi reads NotFound|null as a nullable NotFound, not as a union with null
+        // no 204 yet: neos/openapi reads NotFoundResponse|null as a nullable NotFoundResponse, not as a union with null
         self::assertArrayHasKey(404, $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['delete']['responses']);
         self::assertSame([['oauth2' => ['sites.read']]], $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['get']['security']);
         self::assertSame([['oauth2' => ['sites.read']]], $document['paths']['/sites']['get']['security']);

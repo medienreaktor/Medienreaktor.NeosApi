@@ -18,7 +18,7 @@ use Neos\Api\Infrastructure\Json\JsonValues;
 use Neos\Api\Shared\Parameter\IncludePaths;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Sort;
-use Neos\Api\Shared\Response\BadRequest;
+use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\Api\Shared\Schema\CursorListingLinks;
 use Neos\ContentRepository\Core\DimensionSpace\DimensionSpacePoint;
 use Neos\ContentRepository\Core\DimensionSpace\OriginDimensionSpacePoint;
@@ -90,7 +90,7 @@ final readonly class EventQuery
         ?NodeAggregateId $filterByDocument = null,
         ?SubtreeTags $filterByTag = null,
         int $maxRead = self::DEFAULT_MAX_READ,
-    ): self|BadRequest {
+    ): self|BadRequestResponse {
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
         if ($unsupported !== null) {
             return $unsupported;
@@ -101,7 +101,7 @@ final readonly class EventQuery
             default => null,
         };
         if ($newestFirst === null) {
-            return BadRequest::because(sprintf('Can\'t sort by %s, only by sequenceNumber or -sequenceNumber', $sort->value));
+            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by sequenceNumber or -sequenceNumber', $sort->value));
         }
         return new self($newestFirst, $after, $limit, $include, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, max(1, $maxRead));
     }

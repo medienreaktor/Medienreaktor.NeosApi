@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Tests\Functional\Infrastructure\Fusion;
 
-use Neos\Api\Endpoint\Views\Response\RenderedView;
+use Neos\Api\Endpoint\Views\Response\RenderedViewResponse;
 use Neos\Api\Infrastructure\Fusion\InvalidViewArgument;
 use Neos\Api\Infrastructure\Fusion\ViewRenderer;
 use Neos\Flow\Tests\FunctionalTestCase;
@@ -110,7 +110,7 @@ class FusionPathTest extends FunctionalTestCase
 
         $data = ViewRenderer::decode($json, 'Neos.Api:View');
         self::assertEquals(new \stdClass(), $data);
-        self::assertSame('{}', json_encode(TypeBinding::serialize(RenderedView::bodyType(), (new RenderedView($data))->body())));
+        self::assertSame('{}', json_encode(TypeBinding::serialize(RenderedViewResponse::bodyType(), (new RenderedViewResponse($data))->body())));
     }
 
     #[Test]

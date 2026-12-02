@@ -8,7 +8,7 @@ use Doctrine\DBAL\Connection;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
 use Neos\Api\Endpoint\ContentRepositories\Schema\ContentRepositoryId;
-use Neos\Api\Endpoint\Nodes\Response\NodeCreated;
+use Neos\Api\Endpoint\Nodes\Response\NodeCreatedResponse;
 use Neos\Api\Endpoint\Nodes\Schema\DimensionSpacePoint;
 use Neos\Api\Endpoint\Nodes\Schema\Node;
 use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
@@ -713,15 +713,15 @@ class NodesTest extends ContentRepositoryTestCase
         );
         $query = '?workspaceName=user-editor&dimensionSpacePoint=%7B%22language%22%3A%22de%22%7D';
 
-        $created = NodeCreated::node($node)->headers()['Location'];
+        $created = NodeCreatedResponse::node($node)->headers()['Location'];
         self::assertSame('nodes/new-node' . $query, $created);
         self::assertSame('/api/cr/default/nodes/new-node' . $query, (string)UriResolver::resolve(new Uri('/api/cr/default/nodes?workspaceName=user-editor'), new Uri($created)));
 
-        $variant = NodeCreated::variant($node)->headers()['Location'];
+        $variant = NodeCreatedResponse::variant($node)->headers()['Location'];
         self::assertSame('../new-node' . $query, $variant);
         self::assertSame('/api/cr/default/nodes/new-node' . $query, (string)UriResolver::resolve(new Uri('/api/cr/default/nodes/new-node/variants?workspaceName=user-editor'), new Uri($variant)));
 
-        $copy = NodeCreated::copy($node)->headers()['Location'];
+        $copy = NodeCreatedResponse::copy($node)->headers()['Location'];
         self::assertSame('/api/cr/default/nodes/new-node' . $query, (string)UriResolver::resolve(new Uri('/api/cr/default/nodes/original-node/copy?workspaceName=user-editor'), new Uri($copy)));
     }
 

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Shared\Response;
+namespace Neos\Api\Endpoint\Assets\Response;
 
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Problem\ProblemDocument;
@@ -11,9 +11,10 @@ use Neos\OpenApi\Support\HttpStatusCode;
 use Neos\OpenApi\Support\MediaTypeRange;
 
 /**
- * The resource an operation addresses doesn't exist
+ * The remote asset source didn't deliver the file of the asset to import. Neos logs the details, they may tell about
+ * internals (URIs with credentials, paths)
  */
-final readonly class NotFound implements ApiResponse
+final readonly class AssetImportFailedResponse implements ApiResponse
 {
     private function __construct(
         private ProblemDocument $problem,
@@ -22,17 +23,17 @@ final readonly class NotFound implements ApiResponse
 
     public static function because(string $detail): self
     {
-        return new self(ProblemDocument::create(self::statusCode(), 'Not found', $detail));
+        return new self(ProblemDocument::create(self::statusCode(), 'Asset import failed', $detail));
     }
 
     public static function statusCode(): HttpStatusCode
     {
-        return HttpStatusCode::fromInteger(404);
+        return HttpStatusCode::fromInteger(502);
     }
 
     public static function description(): string
     {
-        return 'The resource doesn\'t exist';
+        return 'The remote asset source failed to deliver the file, the details are in the log';
     }
 
     public static function bodyType(): TypeReference

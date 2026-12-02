@@ -11,9 +11,9 @@ use Neos\OpenApi\Support\HttpStatusCode;
 use Neos\OpenApi\Support\MediaTypeRange;
 
 /**
- * The server failed to answer the request, e.g. because of its configuration. The detail says what failed, not why
+ * The request conflicts with the current state of the resource, e.g. a name that is taken already
  */
-final readonly class ServerError implements ApiResponse
+final readonly class ConflictResponse implements ApiResponse
 {
     private function __construct(
         private ProblemDocument $problem,
@@ -22,17 +22,17 @@ final readonly class ServerError implements ApiResponse
 
     public static function because(string $detail): self
     {
-        return new self(ProblemDocument::create(self::statusCode(), 'Internal server error', $detail));
+        return new self(ProblemDocument::create(self::statusCode(), 'Conflict', $detail));
     }
 
     public static function statusCode(): HttpStatusCode
     {
-        return HttpStatusCode::fromInteger(500);
+        return HttpStatusCode::fromInteger(409);
     }
 
     public static function description(): string
     {
-        return 'The server failed to answer the request';
+        return 'The request conflicts with the current state';
     }
 
     public static function bodyType(): TypeReference

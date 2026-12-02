@@ -14,7 +14,7 @@ use Neos\Api\Endpoint\Workspaces\Schema\PaginatedChangeListing;
 use Neos\Api\Shared\Parameter\IncludePaths;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Offset;
-use Neos\Api\Shared\Response\BadRequest;
+use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\Api\Shared\Schema\ListingLinks;
 use Neos\Api\Shared\Schema\ListingMeta;
 use Neos\ContentRepository\Core\NodeType\NodeTypeName;
@@ -52,7 +52,7 @@ final readonly class ChangeQuery
     /**
      * The query, a 400 for an include it can't include or invalid node types
      */
-    public static function create(?NodeAggregateId $filterByDocument, ?NodeAggregateId $filterBySite, ?ChangeTypes $filterByChangeType, ?NodeTypeCriteria $filterByNodeType, IncludePaths $include, Offset $offset, Limit $limit): self|BadRequest
+    public static function create(?NodeAggregateId $filterByDocument, ?NodeAggregateId $filterBySite, ?ChangeTypes $filterByChangeType, ?NodeTypeCriteria $filterByNodeType, IncludePaths $include, Offset $offset, Limit $limit): self|BadRequestResponse
     {
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
         if ($unsupported !== null) {
@@ -61,7 +61,7 @@ final readonly class ChangeQuery
         try {
             $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
         } catch (\InvalidArgumentException $exception) {
-            return BadRequest::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
+            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
         }
         return new self($filterByDocument, $filterBySite, $filterByChangeType, $nodeTypes, $include, $offset, $limit);
     }
@@ -79,12 +79,12 @@ final readonly class ChangeQuery
      *
      * @param iterable<PendingChangesProjection\Change> $pendingChanges the workspace's
      */
-    public function page(ServerRequestInterface $request, iterable $pendingChanges, ReadableWorkspace $workspace, ChangeDiffer $changeDiffer, IncludedNodes $includedNodes): PaginatedChangeListing|BadRequest
+    public function page(ServerRequestInterface $request, iterable $pendingChanges, ReadableWorkspace $workspace, ChangeDiffer $changeDiffer, IncludedNodes $includedNodes): PaginatedChangeListing|BadRequestResponse
     {
         $nodeTypeManager = $workspace->contentRepository->getNodeTypeManager();
         $unknownNodeTypes = $this->nodeTypes !== null ? NodeQuery::unknownNodeTypes($this->nodeTypes, $nodeTypeManager) : [];
         if ($unknownNodeTypes !== []) {
-            return BadRequest::because(sprintf('There is no node type %s (filterByNodeType)', implode(', ', $unknownNodeTypes)));
+            return BadRequestResponse::because(sprintf('There is no node type %s (filterByNodeType)', implode(', ', $unknownNodeTypes)));
         }
         $nodeTypes = $this->nodeTypes !== null ? NodeType\ExpandedNodeTypeCriteria::create($this->nodeTypes, $nodeTypeManager) : null;
         $locator = new ChangeLocator($workspace);

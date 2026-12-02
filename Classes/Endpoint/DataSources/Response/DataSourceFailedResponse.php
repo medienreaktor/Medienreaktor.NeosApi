@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Shared\Response;
+namespace Neos\Api\Endpoint\DataSources\Response;
 
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Problem\ProblemDocument;
@@ -11,12 +11,10 @@ use Neos\OpenApi\Support\HttpStatusCode;
 use Neos\OpenApi\Support\MediaTypeRange;
 
 /**
- * The caller may use the operation, but not on this resource or with these arguments, e.g. a workspace the account
- * may not manage, or a rendering mode of the backend without backend access
- *
- * Only for rules an operation's security requirement can't express because they depend on an argument
+ * A data source threw or returned something that isn't JSON. Its message stays in the log: data sources are code of
+ * other packages, their messages may tell about internals
  */
-final readonly class Forbidden implements ApiResponse
+final readonly class DataSourceFailedResponse implements ApiResponse
 {
     private function __construct(
         private ProblemDocument $problem,
@@ -25,17 +23,17 @@ final readonly class Forbidden implements ApiResponse
 
     public static function because(string $detail): self
     {
-        return new self(ProblemDocument::create(self::statusCode(), 'Forbidden', $detail));
+        return new self(ProblemDocument::create(self::statusCode(), 'Data source failed', $detail));
     }
 
     public static function statusCode(): HttpStatusCode
     {
-        return HttpStatusCode::fromInteger(403);
+        return HttpStatusCode::fromInteger(500);
     }
 
     public static function description(): string
     {
-        return 'The caller may not do this';
+        return 'The data source failed, the details are in the log';
     }
 
     public static function bodyType(): TypeReference

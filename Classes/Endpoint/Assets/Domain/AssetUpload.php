@@ -11,8 +11,8 @@ use Neos\Api\Endpoint\Assets\Schema\AssetTitle;
 use Neos\Api\Endpoint\AssetTags\Domain\AssetTagResolver;
 use Neos\Api\Endpoint\AssetTags\Schema\AssetTagId;
 use Neos\Api\Infrastructure\Http\MultipartForm;
-use Neos\Api\Shared\Response\BadRequest;
-use Neos\Api\Shared\Response\UnprocessableContent;
+use Neos\Api\Shared\Response\BadRequestResponse;
+use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Media\Domain\Model;
 use Neos\Schematic\Exception\InstantiationFailed;
 use Psr\Http\Message\UploadedFileInterface;
@@ -38,36 +38,36 @@ final readonly class AssetUpload
     /**
      * The upload, a 400 for a missing file or a malformed field, a 422 for an unknown tag or collection
      */
-    public static function fromForm(MultipartForm $form, AssetTagResolver $assetTagResolver, AssetCollectionResolver $assetCollectionResolver): self|BadRequest|UnprocessableContent
+    public static function fromForm(MultipartForm $form, AssetTagResolver $assetTagResolver, AssetCollectionResolver $assetCollectionResolver): self|BadRequestResponse|UnprocessableContentResponse
     {
         $file = $form->file('file');
         if ($file === null) {
-            return BadRequest::because($form->uploadError('file'));
+            return BadRequestResponse::because($form->uploadError('file'));
         }
         try {
             $title = $form->string('title');
             $tagIds = $form->strings('tagIds');
             $collectionIds = $form->strings('collectionIds');
         } catch (\UnexpectedValueException $exception) {
-            return BadRequest::because($exception->getMessage());
+            return BadRequestResponse::because($exception->getMessage());
         }
         try {
             $title = $title !== null ? AssetTitle::fromString($title) : null;
         } catch (InstantiationFailed) {
-            return BadRequest::because(sprintf('title must have at most %d characters', AssetTitle::MAX_LENGTH));
+            return BadRequestResponse::because(sprintf('title must have at most %d characters', AssetTitle::MAX_LENGTH));
         }
         try {
             $tagIds = array_map(AssetTagId::fromString(...), $tagIds);
             $collectionIds = array_map(AssetCollectionId::fromString(...), $collectionIds);
         } catch (InstantiationFailed) {
-            return BadRequest::because('tagIds[] must be IDs of asset tags, collectionIds[] IDs of asset collections');
+            return BadRequestResponse::because('tagIds[] must be IDs of asset tags, collectionIds[] IDs of asset collections');
         }
         $tags = $assetTagResolver->resolveReferences($tagIds);
-        if ($tags instanceof UnprocessableContent) {
+        if ($tags instanceof UnprocessableContentResponse) {
             return $tags;
         }
         $collections = $assetCollectionResolver->resolveReferences($collectionIds);
-        if ($collections instanceof UnprocessableContent) {
+        if ($collections instanceof UnprocessableContentResponse) {
             return $collections;
         }
         return new self($file, $title, $tags, $collections);

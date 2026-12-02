@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Workspaces\Response;
 
 use Neos\Api\Endpoint\Workspaces\Schema\Workspace;
-use Neos\Api\Shared\Response\Created;
+use Neos\Api\Shared\Response\CreatedTrait;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
 /**
  * A 201 with the new workspace and where to find it
  */
-final readonly class WorkspaceCreated implements ApiResponseWithHeaders
+final readonly class WorkspaceCreatedResponse implements ApiResponseWithHeaders
 {
-    use Created;
+    use CreatedTrait;
 
     public function __construct(
         private Workspace $workspace,

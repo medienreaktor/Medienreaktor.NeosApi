@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\DataSources;
 
 use Neos\Api\Endpoint\ContentRepositories;
-use Neos\Api\Endpoint\DataSources\Response\DataSourceFailed;
-use Neos\Api\Endpoint\DataSources\Response\DataSourceResult;
+use Neos\Api\Endpoint\DataSources\Response\DataSourceFailedResponse;
+use Neos\Api\Endpoint\DataSources\Response\DataSourceResultResponse;
 use Neos\Api\Endpoint\Nodes;
 use Neos\Api\Endpoint\Nodes\Domain\SubgraphResolver;
 use Neos\Api\Endpoint\Workspaces;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\Arguments;
-use Neos\Api\Shared\Response\BadRequest;
-use Neos\Api\Shared\Response\NotFound;
+use Neos\Api\Shared\Response\BadRequestResponse;
+use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Node;
 use Neos\Flow\ObjectManagement\ObjectManagerInterface;
 use Neos\Neos\Service\Controller\DataSourceController;
@@ -77,14 +77,14 @@ final readonly class DataSources
         ?Workspaces\Schema\WorkspaceName $workspaceName = null,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON. If omitted, the default one of the content repository\'s default site, as for getNode. Only with nodeAggregateId')]
         ?Nodes\Schema\DimensionSpacePoint $dimensionSpacePoint = null,
-    ): DataSourceResult|NotFound|BadRequest|DataSourceFailed {
+    ): DataSourceResultResponse|NotFoundResponse|BadRequestResponse|DataSourceFailedResponse {
         $className = DataSourceController::getDataSources($this->objectManager)[$dataSourceId->value] ?? null;
         if ($className === null) {
-            return NotFound::because(sprintf('There is no data source %s', $dataSourceId->value));
+            return NotFoundResponse::because(sprintf('There is no data source %s', $dataSourceId->value));
         }
         if ($nodeAggregateId === null) {
             if ($contentRepositoryId !== null || $workspaceName !== null || $dimensionSpacePoint !== null) {
-                return BadRequest::because('contentRepositoryId, workspaceName and dimensionSpacePoint are where to read the node, give nodeAggregateId as well');
+                return BadRequestResponse::because('contentRepositoryId, workspaceName and dimensionSpacePoint are where to read the node, give nodeAggregateId as well');
             }
             $node = null;
         } else {
@@ -97,14 +97,14 @@ final readonly class DataSources
         /** @var DataSourceInterface $dataSource */
         $dataSource = $this->objectManager->get($className);
         try {
-            return DataSourceResult::from($dataSource->getData($node, Arguments::values($request)));
+            return DataSourceResultResponse::from($dataSource->getData($node, Arguments::values($request)));
         } catch (\Throwable $throwable) {
             $this->logger->error(sprintf('The data source %s failed: %s', $dataSourceId->value, $throwable->getMessage()), ['exception' => $throwable]);
-            return DataSourceFailed::because(sprintf('The data source %s failed', $dataSourceId->value));
+            return DataSourceFailedResponse::because(sprintf('The data source %s failed', $dataSourceId->value));
         }
     }
 
-    private function node(Nodes\Schema\NodeAggregateId $nodeAggregateId, ?ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId, ?Workspaces\Schema\WorkspaceName $workspaceName, ?Nodes\Schema\DimensionSpacePoint $dimensionSpacePoint): Node|NotFound|BadRequest
+    private function node(Nodes\Schema\NodeAggregateId $nodeAggregateId, ?ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId, ?Workspaces\Schema\WorkspaceName $workspaceName, ?Nodes\Schema\DimensionSpacePoint $dimensionSpacePoint): Node|NotFoundResponse|BadRequestResponse
     {
         return $this->subgraphResolver->resolveNode(
             $contentRepositoryId,

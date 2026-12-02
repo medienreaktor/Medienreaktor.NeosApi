@@ -7,7 +7,7 @@ namespace Neos\Api\Endpoint\Views;
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\Nodes;
 use Neos\Api\Endpoint\Nodes\Domain\SubgraphResolver;
-use Neos\Api\Endpoint\Views\Response\RenderedView;
+use Neos\Api\Endpoint\Views\Response\RenderedViewResponse;
 use Neos\Api\Endpoint\Workspaces;
 use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Infrastructure\ContentRepository\SiteFinder;
@@ -18,9 +18,9 @@ use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiCaller;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\Arguments;
-use Neos\Api\Shared\Response\BadRequest;
-use Neos\Api\Shared\Response\Forbidden;
-use Neos\Api\Shared\Response\NotFound;
+use Neos\Api\Shared\Response\BadRequestResponse;
+use Neos\Api\Shared\Response\ForbiddenResponse;
+use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\ContentRepository\Core\Projection\ContentGraph\ContentSubgraphInterface;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindClosestNodeFilter;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Node;
@@ -125,18 +125,18 @@ final readonly class Views
         ?Schema\RenderingModeName $renderingMode = null,
         #[Parameter(in: 'query', description: 'The arguments of the view: arguments[name]=value, arrays as arguments[name][]=value, e.g. arguments[fusionPath] for fusionPathHtml')]
         ?Arguments $arguments = null,
-    ): RenderedView|NotFound|BadRequest|Forbidden {
+    ): RenderedViewResponse|NotFoundResponse|BadRequestResponse|ForbiddenResponse {
         $view = $this->views[$viewName->value] ?? null;
         if ($view === null) {
-            return NotFound::because(sprintf('There is no view %s', $viewName->value));
+            return NotFoundResponse::because(sprintf('There is no view %s', $viewName->value));
         }
         $mode = $this->renderingMode($renderingMode);
         if ($mode === null) {
-            return BadRequest::because(sprintf('There is no rendering mode %s, there are: %s', $renderingMode?->value, implode(', ', $this->renderingModeNames)));
+            return BadRequestResponse::because(sprintf('There is no rendering mode %s, there are: %s', $renderingMode?->value, implode(', ', $this->renderingModeNames)));
         }
         // the one rule the operation's security can't express: it depends on an argument
         if ($mode->name !== RenderingMode::FRONTEND && !$this->accountPrivileges->isGranted($caller->account, self::BACKEND_ACCESS)) {
-            return Forbidden::because(sprintf('The rendering mode %s needs the privilege %s', $mode->name, self::BACKEND_ACCESS));
+            return ForbiddenResponse::because(sprintf('The rendering mode %s needs the privilege %s', $mode->name, self::BACKEND_ACCESS));
         }
         $subgraph = $this->subgraphResolver->resolve(
             $contentRepositoryId,
@@ -149,7 +149,7 @@ final readonly class Views
             return $subgraph;
         }
         $nodes = $nodeAggregateId !== null ? $this->node($subgraph, $nodeAggregateId) : $this->defaultSiteNode($subgraph);
-        if ($nodes instanceof NotFound) {
+        if ($nodes instanceof NotFoundResponse) {
             return $nodes;
         }
         [$contextNode, $site] = $nodes;
@@ -157,18 +157,18 @@ final readonly class Views
             // the parameter only validates them, see Arguments
             $data = $this->viewRenderer->render($contextNode, $site, $view['prototype'], $mode, $request, Arguments::values($request), $view['renderErrors'] ?? false);
         } catch (InvalidViewArgument $exception) {
-            return BadRequest::because($exception->getMessage());
+            return BadRequestResponse::because($exception->getMessage());
         }
         if ($data === null) {
-            return NotFound::because(sprintf('The site of the node has no Fusion prototype %s for the view %s', $view['prototype'], $viewName->value));
+            return NotFoundResponse::because(sprintf('The site of the node has no Fusion prototype %s for the view %s', $view['prototype'], $viewName->value));
         }
-        return new RenderedView($data);
+        return new RenderedViewResponse($data);
     }
 
     /**
-     * @return array{Node, Node}|NotFound the node and its site node
+     * @return array{Node, Node}|NotFoundResponse the node and its site node
      */
-    private function node(ContentSubgraphInterface $subgraph, Nodes\Schema\NodeAggregateId $nodeAggregateId): array|NotFound
+    private function node(ContentSubgraphInterface $subgraph, Nodes\Schema\NodeAggregateId $nodeAggregateId): array|NotFoundResponse
     {
         $node = $this->subgraphResolver->resolveNodeIn($subgraph, $nodeAggregateId->toNodeAggregateId());
         if (!$node instanceof Node) {
@@ -176,7 +176,7 @@ final readonly class Views
         }
         $site = $subgraph->findClosestNode($node->aggregateId, FindClosestNodeFilter::create(nodeTypes: NodeTypeNameFactory::NAME_SITE));
         if ($site === null) {
-            return NotFound::because(sprintf('The node %s belongs to no site, so there is no Fusion to render it with', $nodeAggregateId->value));
+            return NotFoundResponse::because(sprintf('The node %s belongs to no site, so there is no Fusion to render it with', $nodeAggregateId->value));
         }
         return [$node, $site];
     }
@@ -184,17 +184,17 @@ final readonly class Views
     /**
      * The site node of the content repository's default site, which the frontend renders for the home page
      *
-     * @return array{Node, Node}|NotFound the site node twice, as the node and its site node
+     * @return array{Node, Node}|NotFoundResponse the site node twice, as the node and its site node
      */
-    private function defaultSiteNode(ContentSubgraphInterface $subgraph): array|NotFound
+    private function defaultSiteNode(ContentSubgraphInterface $subgraph): array|NotFoundResponse
     {
         $site = $this->siteFinder->findDefault($subgraph->getContentRepositoryId());
         if ($site === null) {
-            return NotFound::because(sprintf('There is no site in the content repository %s to render the view for, give a nodeAggregateId', $subgraph->getContentRepositoryId()->value));
+            return NotFoundResponse::because(sprintf('There is no site in the content repository %s to render the view for, give a nodeAggregateId', $subgraph->getContentRepositoryId()->value));
         }
         $siteNode = $this->contentSubgraphs->findSiteNodeIn($subgraph, $site);
         if ($siteNode === null) {
-            return NotFound::because(sprintf(
+            return NotFoundResponse::because(sprintf(
                 'The default site %s has no site node in the workspace %s and the dimension space point %s',
                 $site->getNodeName()->value,
                 $subgraph->getWorkspaceName()->value,

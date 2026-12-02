@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Sites\Response;
 
 use Neos\Api\Endpoint\Sites\Schema\Domain;
-use Neos\Api\Shared\Response\Created;
+use Neos\Api\Shared\Response\CreatedTrait;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
 /**
  * A 201 with the new domain and where to find it
  */
-final readonly class DomainCreated implements ApiResponseWithHeaders
+final readonly class DomainCreatedResponse implements ApiResponseWithHeaders
 {
-    use Created;
+    use CreatedTrait;
 
     public function __construct(
         private Domain $domain,

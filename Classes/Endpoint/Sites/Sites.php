@@ -9,15 +9,15 @@ use Neos\Api\Endpoint\Sites\RequestBody\DomainCreate;
 use Neos\Api\Endpoint\Sites\RequestBody\DomainUpdate;
 use Neos\Api\Endpoint\Sites\RequestBody\SiteCreate;
 use Neos\Api\Endpoint\Sites\RequestBody\SiteUpdate;
-use Neos\Api\Endpoint\Sites\Response\DomainCreated;
-use Neos\Api\Endpoint\Sites\Response\SiteCreated;
+use Neos\Api\Endpoint\Sites\Response\DomainCreatedResponse;
+use Neos\Api\Endpoint\Sites\Response\SiteCreatedResponse;
 use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Infrastructure\Http\JsonBody;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
-use Neos\Api\Shared\Response\Conflict;
-use Neos\Api\Shared\Response\NotFound;
-use Neos\Api\Shared\Response\UnprocessableContent;
+use Neos\Api\Shared\Response\ConflictResponse;
+use Neos\Api\Shared\Response\NotFoundResponse;
+use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\ContentRepository\Core\NodeType\NodeTypeManager;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Node;
 use Neos\ContentRepository\Core\SharedModel\ContentRepository\ContentRepositoryId;
@@ -85,19 +85,19 @@ final readonly class Sites
     )]
     public function create(
         #[RequestBody(description: 'The site')] SiteCreate $newSite,
-    ): SiteCreated|Conflict|UnprocessableContent {
+    ): SiteCreatedResponse|ConflictResponse|UnprocessableContentResponse {
         $nodeName = $newSite->siteNodeName();
         if ($this->siteRepository->findOneByNodeName($nodeName->value) !== null) {
-            return Conflict::because(sprintf('There is a site with the node name %s already', $nodeName->value));
+            return ConflictResponse::because(sprintf('There is a site with the node name %s already', $nodeName->value));
         }
         if (!$this->packageManager->isPackageAvailable($newSite->packageKey->value)) {
-            return UnprocessableContent::because(sprintf('There is no package %s', $newSite->packageKey->value));
+            return UnprocessableContentResponse::because(sprintf('There is no package %s', $newSite->packageKey->value));
         }
         // checked up front: SiteService::createSite() adds the site before it checks the node type
         $unsavedSite = new Model\Site($nodeName->value);
         $nodeType = $this->nodeTypeManager($unsavedSite->getConfiguration()->contentRepositoryId)->getNodeType($newSite->nodeTypeName->value);
         if ($nodeType === null || $nodeType->isAbstract() || !$nodeType->isOfType(NodeTypeNameFactory::NAME_SITE)) {
-            return UnprocessableContent::because(sprintf('There is no node type %s that a site node can have', $newSite->nodeTypeName->value));
+            return UnprocessableContentResponse::because(sprintf('There is no node type %s that a site node can have', $newSite->nodeTypeName->value));
         }
         $site = $this->siteService->createSite(
             $newSite->packageKey->value,
@@ -106,7 +106,7 @@ final readonly class Sites
             $nodeName->value,
             !($newSite->online ?? true),
         );
-        return new SiteCreated($this->site($site));
+        return new SiteCreatedResponse($this->site($site));
     }
 
     #[Operation(
@@ -118,7 +118,7 @@ final readonly class Sites
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_READ],
         ],
     )]
-    public function get(Schema\SiteNodeName $siteNodeName): Schema\Site|NotFound
+    public function get(Schema\SiteNodeName $siteNodeName): Schema\Site|NotFoundResponse
     {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         return $site !== null ? $this->site($site) : self::siteNotFound($siteNodeName);
@@ -137,7 +137,7 @@ final readonly class Sites
     public function update(
         Schema\SiteNodeName $siteNodeName,
         #[RequestBody(description: 'The properties to change')] SiteUpdate $patch,
-    ): Schema\Site|NotFound|UnprocessableContent {
+    ): Schema\Site|NotFoundResponse|UnprocessableContentResponse {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
             return self::siteNotFound($siteNodeName);
@@ -146,7 +146,7 @@ final readonly class Sites
         if ($patch->primaryDomainId !== null) {
             $primaryDomain = $this->findDomain($site, $patch->primaryDomainId);
             if ($primaryDomain === null || !$primaryDomain->getActive()) {
-                return UnprocessableContent::because(sprintf('The site has no active domain with the ID %s', $patch->primaryDomainId->value));
+                return UnprocessableContentResponse::because(sprintf('The site has no active domain with the ID %s', $patch->primaryDomainId->value));
             }
         }
         $patch->applyTo($site);
@@ -167,7 +167,7 @@ final readonly class Sites
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_DELETE],
         ],
     )]
-    public function delete(Schema\SiteNodeName $siteNodeName): ?NotFound
+    public function delete(Schema\SiteNodeName $siteNodeName): ?NotFoundResponse
     {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
@@ -189,7 +189,7 @@ final readonly class Sites
     public function createDomain(
         Schema\SiteNodeName $siteNodeName,
         #[RequestBody(description: 'The domain')] DomainCreate $newDomain,
-    ): DomainCreated|NotFound|Conflict {
+    ): DomainCreatedResponse|NotFoundResponse|ConflictResponse {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
             return self::siteNotFound($siteNodeName);
@@ -203,7 +203,7 @@ final readonly class Sites
         // the inverse side, which Site::getPrimaryDomain() falls back to
         $site->getDomains()->add($domain);
         $this->domainRepository->add($domain);
-        return new DomainCreated(Schema\Domain::from($domain, $this->persistenceManager));
+        return new DomainCreatedResponse(Schema\Domain::from($domain, $this->persistenceManager));
     }
 
     #[Operation(
@@ -215,7 +215,7 @@ final readonly class Sites
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_READ],
         ],
     )]
-    public function getDomain(Schema\SiteNodeName $siteNodeName, Schema\DomainId $domainId): Schema\Domain|NotFound
+    public function getDomain(Schema\SiteNodeName $siteNodeName, Schema\DomainId $domainId): Schema\Domain|NotFoundResponse
     {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
@@ -240,7 +240,7 @@ final readonly class Sites
         Schema\DomainId $domainId,
         #[RequestBody(description: 'The properties to change')] DomainUpdate $patch,
         ServerRequestInterface $request,
-    ): Schema\Domain|NotFound|Conflict {
+    ): Schema\Domain|NotFoundResponse|ConflictResponse {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
             return self::siteNotFound($siteNodeName);
@@ -279,7 +279,7 @@ final readonly class Sites
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_UPDATE],
         ],
     )]
-    public function deleteDomain(Schema\SiteNodeName $siteNodeName, Schema\DomainId $domainId): ?NotFound
+    public function deleteDomain(Schema\SiteNodeName $siteNodeName, Schema\DomainId $domainId): ?NotFoundResponse
     {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
@@ -344,18 +344,18 @@ final readonly class Sites
         return $query->matching($query->equals('hostname', $hostname->value))->count() > 0;
     }
 
-    private static function siteNotFound(Schema\SiteNodeName $siteNodeName): NotFound
+    private static function siteNotFound(Schema\SiteNodeName $siteNodeName): NotFoundResponse
     {
-        return NotFound::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
+        return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
     }
 
-    private static function domainNotFound(Schema\DomainId $domainId): NotFound
+    private static function domainNotFound(Schema\DomainId $domainId): NotFoundResponse
     {
-        return NotFound::because(sprintf('The site has no domain with the ID %s', $domainId->value));
+        return NotFoundResponse::because(sprintf('The site has no domain with the ID %s', $domainId->value));
     }
 
-    private static function hostnameTaken(Schema\Hostname $hostname): Conflict
+    private static function hostnameTaken(Schema\Hostname $hostname): ConflictResponse
     {
-        return Conflict::because(sprintf('There is a domain with the host name %s already', $hostname->value));
+        return ConflictResponse::because(sprintf('There is a domain with the host name %s already', $hostname->value));
     }
 }

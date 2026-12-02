@@ -13,7 +13,7 @@ use Neos\JsonSchema\Support\ObjectProperties;
 /**
  * The data a data source provided, in data so the top level is an object whatever it is
  *
- * Only describes the body of DataSourceResult, which is the decoded JSON as it is
+ * Only describes the body of DataSourceResultResponse, which is the decoded JSON as it is
  */
 final readonly class DataSourceData implements ProvidesSchema
 {

@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Nodes\Response;
 
 use Neos\Api\Endpoint\Nodes\Schema\Node;
-use Neos\Api\Shared\Response\Created;
+use Neos\Api\Shared\Response\CreatedTrait;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
 /**
  * A 201 with the new node (or variant, or copy) and where to find it
  */
-final readonly class NodeCreated implements ApiResponseWithHeaders
+final readonly class NodeCreatedResponse implements ApiResponseWithHeaders
 {
-    use Created;
+    use CreatedTrait;
 
     /**
      * @param string $path the node's path relative to the request URI, which differs per operation

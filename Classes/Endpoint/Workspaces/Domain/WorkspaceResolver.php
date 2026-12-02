@@ -9,7 +9,7 @@ use Neos\Api\Endpoint\Workspaces\Schema\WorkspaceName;
 use Neos\Api\Infrastructure\ContentRepository\ContentRepositoryFinder;
 use Neos\Api\Security\AccountPrivileges;
 use Neos\Api\Security\ApiCaller;
-use Neos\Api\Shared\Response\NotFound;
+use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\ContentRepository\Core\Feature\Security\Exception\AccessDenied;
 use Neos\ContentRepository\Core\SharedModel;
 use Neos\Flow\Annotations as Flow;
@@ -37,13 +37,13 @@ final readonly class WorkspaceResolver
     /**
      * The same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
      */
-    public function resolve(ContentRepositoryId $contentRepositoryId, WorkspaceName $workspaceName, ApiCaller $caller): ReadableWorkspace|NotFound
+    public function resolve(ContentRepositoryId $contentRepositoryId, WorkspaceName $workspaceName, ApiCaller $caller): ReadableWorkspace|NotFoundResponse
     {
         $contentRepository = $this->contentRepositoryFinder->find($contentRepositoryId->toContentRepositoryId());
         if ($contentRepository === null) {
-            return NotFound::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
         }
-        $notFound = NotFound::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        $notFound = NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         $workspace = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
         if ($workspace === null) {
             return $notFound;

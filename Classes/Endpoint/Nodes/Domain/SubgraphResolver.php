@@ -11,8 +11,8 @@ use Neos\Api\Infrastructure\ContentRepository\ContentRepositoryFinder;
 use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Infrastructure\ContentRepository\DimensionSpacePointFinder;
 use Neos\Api\Infrastructure\ContentRepository\SiteFinder;
-use Neos\Api\Shared\Response\BadRequest;
-use Neos\Api\Shared\Response\NotFound;
+use Neos\Api\Shared\Response\BadRequestResponse;
+use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\ContentRepository\Core\Projection\ContentGraph\ContentSubgraphInterface;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Node;
 use Neos\ContentRepository\Core\SharedModel;
@@ -43,38 +43,38 @@ final readonly class SubgraphResolver
      *     default site to take it from, null if it is required
      * @param bool $includeRemoved find soft removed nodes as well, see ContentSubgraphs::find()
      */
-    public function resolve(?ContentRepositoryId $contentRepositoryId, ?WorkspaceName $workspaceName, ?DimensionSpacePoint $dimensionSpacePoint, bool $excludeDisabled, ?string $withoutContentRepository = null, bool $includeRemoved = false): ContentSubgraphInterface|BadRequest|NotFound
+    public function resolve(?ContentRepositoryId $contentRepositoryId, ?WorkspaceName $workspaceName, ?DimensionSpacePoint $dimensionSpacePoint, bool $excludeDisabled, ?string $withoutContentRepository = null, bool $includeRemoved = false): ContentSubgraphInterface|BadRequestResponse|NotFoundResponse
     {
         // a syntax error is a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequest::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
         $id = $contentRepositoryId?->toContentRepositoryId() ?? $this->siteFinder->findDefault()?->getConfiguration()->contentRepositoryId;
         if ($id === null) {
-            return NotFound::because($withoutContentRepository ?? 'There is no default site to take the content repository from, give contentRepositoryId');
+            return NotFoundResponse::because($withoutContentRepository ?? 'There is no default site to take the content repository from, give contentRepositoryId');
         }
         $contentRepository = $this->contentRepositoryFinder->find($id);
         if ($contentRepository === null) {
-            return NotFound::because(sprintf('There is no content repository with the ID %s', $id->value));
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $id->value));
         }
         $point ??= $this->dimensionSpacePointFinder->findDefault($contentRepository);
         if ($point === null) {
-            return BadRequest::because(sprintf('The content repository %s has no site whose default dimension space point applies, give dimensionSpacePoint', $id->value));
+            return BadRequestResponse::because(sprintf('The content repository %s has no site whose default dimension space point applies, give dimensionSpacePoint', $id->value));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequest::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $id->value));
+            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $id->value));
         }
         $workspace = $workspaceName?->toWorkspaceName() ?? SharedModel\Workspace\WorkspaceName::forLive();
         return $this->contentSubgraphs->findIn($contentRepository, $workspace, $point, $excludeDisabled, $includeRemoved)
-            ?? NotFound::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $id->value));
+            ?? NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $id->value));
     }
 
     /**
      * The node in the subgraph of resolve(), see there and resolveNodeIn()
      */
-    public function resolveNode(?ContentRepositoryId $contentRepositoryId, SharedModel\Node\NodeAggregateId $nodeAggregateId, ?WorkspaceName $workspaceName, ?DimensionSpacePoint $dimensionSpacePoint, bool $excludeDisabled, ?string $withoutContentRepository = null, bool $includeRemoved = false): Node|BadRequest|NotFound
+    public function resolveNode(?ContentRepositoryId $contentRepositoryId, SharedModel\Node\NodeAggregateId $nodeAggregateId, ?WorkspaceName $workspaceName, ?DimensionSpacePoint $dimensionSpacePoint, bool $excludeDisabled, ?string $withoutContentRepository = null, bool $includeRemoved = false): Node|BadRequestResponse|NotFoundResponse
     {
         $subgraph = $this->resolve($contentRepositoryId, $workspaceName, $dimensionSpacePoint, $excludeDisabled, $withoutContentRepository, $includeRemoved);
         return $subgraph instanceof ContentSubgraphInterface ? $this->resolveNodeIn($subgraph, $nodeAggregateId) : $subgraph;
@@ -83,10 +83,10 @@ final readonly class SubgraphResolver
     /**
      * The node in the subgraph, a 404 if there is none the account may read
      */
-    public function resolveNodeIn(ContentSubgraphInterface $subgraph, SharedModel\Node\NodeAggregateId $nodeAggregateId): Node|NotFound
+    public function resolveNodeIn(ContentSubgraphInterface $subgraph, SharedModel\Node\NodeAggregateId $nodeAggregateId): Node|NotFoundResponse
     {
         return $subgraph->findNodeById($nodeAggregateId)
-            ?? NotFound::because(sprintf(
+            ?? NotFoundResponse::because(sprintf(
                 'There is no node %s in the workspace %s and the dimension space point %s',
                 $nodeAggregateId->value,
                 $subgraph->getWorkspaceName()->value,

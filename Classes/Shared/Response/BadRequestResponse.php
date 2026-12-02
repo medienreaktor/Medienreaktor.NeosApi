@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Endpoint\DataSources\Response;
+namespace Neos\Api\Shared\Response;
 
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Problem\ProblemDocument;
@@ -11,10 +11,9 @@ use Neos\OpenApi\Support\HttpStatusCode;
 use Neos\OpenApi\Support\MediaTypeRange;
 
 /**
- * A data source threw or returned something that isn't JSON. Its message stays in the log: data sources are code of
- * other packages, their messages may tell about internals
+ * A parameter is malformed in a way its schema can't express, e.g. a node address that isn't valid JSON
  */
-final readonly class DataSourceFailed implements ApiResponse
+final readonly class BadRequestResponse implements ApiResponse
 {
     private function __construct(
         private ProblemDocument $problem,
@@ -23,17 +22,17 @@ final readonly class DataSourceFailed implements ApiResponse
 
     public static function because(string $detail): self
     {
-        return new self(ProblemDocument::create(self::statusCode(), 'Data source failed', $detail));
+        return new self(ProblemDocument::create(self::statusCode(), 'Bad request', $detail));
     }
 
     public static function statusCode(): HttpStatusCode
     {
-        return HttpStatusCode::fromInteger(500);
+        return HttpStatusCode::fromInteger(400);
     }
 
     public static function description(): string
     {
-        return 'The data source failed, the details are in the log';
+        return 'A parameter is malformed';
     }
 
     public static function bodyType(): TypeReference

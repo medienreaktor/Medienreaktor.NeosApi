@@ -11,7 +11,7 @@ use Neos\JsonSchema\Schema;
 /**
  * The data of a rendered view, whatever its Fusion prototype builds
  *
- * Only describes the body of RenderedView, which is the decoded JSON as it is
+ * Only describes the body of RenderedViewResponse, which is the decoded JSON as it is
  */
 final readonly class ViewData implements ProvidesSchema
 {

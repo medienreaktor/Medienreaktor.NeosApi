@@ -18,7 +18,7 @@ use Neos\OpenApi\Support\MediaTypeRange;
  * `locationDescription()`. A `Location` is relative to the request URI, so it depends on the operation's path:
  * `users/{id}` for `POST …/users`, `../{id}` for `POST …/{originalId}/variants`.
  */
-trait Created
+trait CreatedTrait
 {
     abstract public static function locationDescription(): string;
 

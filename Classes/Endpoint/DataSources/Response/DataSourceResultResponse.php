@@ -17,7 +17,7 @@ use Neos\OpenApi\Support\MediaTypeRange;
  * Not a plain return type: the data is free-form, so there is no class to instantiate, it passes the DataSourceData
  * schema as it is
  */
-final readonly class DataSourceResult implements ApiResponse
+final readonly class DataSourceResultResponse implements ApiResponse
 {
     private function __construct(
         private mixed $data,

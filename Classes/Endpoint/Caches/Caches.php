@@ -6,8 +6,8 @@ namespace Neos\Api\Endpoint\Caches;
 
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
-use Neos\Api\Shared\Response\NotFound;
-use Neos\Api\Shared\Response\UnprocessableContent;
+use Neos\Api\Shared\Response\NotFoundResponse;
+use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Flow\Cache\CacheManager;
 use Neos\OpenApi\Attributes\Operation;
 
@@ -66,14 +66,14 @@ final readonly class Caches
             ApiAuthContextProvider::SCOPES => [ApiScopes::CACHES_FLUSH],
         ],
     )]
-    public function flush(Schema\CacheId $cacheId): NotFound|UnprocessableContent|null
+    public function flush(Schema\CacheId $cacheId): NotFoundResponse|UnprocessableContentResponse|null
     {
         $configuration = $this->configurations()[$cacheId->value] ?? null;
         if ($configuration === null) {
-            return NotFound::because(sprintf('There is no cache with the ID %s', $cacheId->value));
+            return NotFoundResponse::because(sprintf('There is no cache with the ID %s', $cacheId->value));
         }
         if ((bool)$configuration['persistent']) {
-            return UnprocessableContent::because(sprintf('The cache %s is persistent, it isn\'t flushed', $cacheId->value));
+            return UnprocessableContentResponse::because(sprintf('The cache %s is persistent, it isn\'t flushed', $cacheId->value));
         }
         $this->cacheManager->getCache($cacheId->value)->flush();
         return null;

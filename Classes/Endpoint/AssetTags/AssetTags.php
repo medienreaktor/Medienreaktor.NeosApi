@@ -8,13 +8,13 @@ use Neos\Api\Endpoint\AssetTags\Domain\AssetTagResolver;
 use Neos\Api\Endpoint\AssetTags\Domain\AssetTagTree;
 use Neos\Api\Endpoint\AssetTags\RequestBody\AssetTagCreate;
 use Neos\Api\Endpoint\AssetTags\RequestBody\AssetTagUpdate;
-use Neos\Api\Endpoint\AssetTags\Response\AssetTagCreated;
+use Neos\Api\Endpoint\AssetTags\Response\AssetTagCreatedResponse;
 use Neos\Api\Infrastructure\Http\JsonBody;
 use Neos\Api\Infrastructure\Media\AssetTagFinder;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
-use Neos\Api\Shared\Response\NotFound;
-use Neos\Api\Shared\Response\UnprocessableContent;
+use Neos\Api\Shared\Response\NotFoundResponse;
+use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Api\Shared\Schema\ListingMeta;
 use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Media\Domain\Model;
@@ -67,11 +67,11 @@ final readonly class AssetTags
     )]
     public function create(
         #[RequestBody(description: 'The tag')] AssetTagCreate $newTag,
-    ): AssetTagCreated|UnprocessableContent {
+    ): AssetTagCreatedResponse|UnprocessableContentResponse {
         $parent = null;
         if ($newTag->parentId !== null) {
             $parent = $this->assetTagResolver->resolveReference($newTag->parentId);
-            if ($parent instanceof UnprocessableContent) {
+            if ($parent instanceof UnprocessableContentResponse) {
                 return $parent;
             }
         }
@@ -79,7 +79,7 @@ final readonly class AssetTags
         $newTag->applyTo($tag, $parent);
         $this->tagRepository->add($tag);
         $this->persistenceManager->persistAll();
-        return new AssetTagCreated($this->assetTag($tag));
+        return new AssetTagCreatedResponse($this->assetTag($tag));
     }
 
     #[Operation(
@@ -92,7 +92,7 @@ final readonly class AssetTags
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETTAGS_READ],
         ],
     )]
-    public function get(Schema\AssetTagId $assetTagId): Schema\AssetTag|NotFound
+    public function get(Schema\AssetTagId $assetTagId): Schema\AssetTag|NotFoundResponse
     {
         $tag = $this->assetTagResolver->resolve($assetTagId);
         return $tag instanceof Model\Tag ? $this->assetTag($tag) : $tag;
@@ -112,9 +112,9 @@ final readonly class AssetTags
         Schema\AssetTagId $assetTagId,
         #[RequestBody(description: 'The changes')] AssetTagUpdate $patch,
         ServerRequestInterface $request,
-    ): Schema\AssetTag|NotFound|UnprocessableContent {
+    ): Schema\AssetTag|NotFoundResponse|UnprocessableContentResponse {
         $tag = $this->assetTagResolver->resolve($assetTagId);
-        if ($tag instanceof NotFound) {
+        if ($tag instanceof NotFoundResponse) {
             return $tag;
         }
         // AssetTagUpdate can't tell a parentId null from one left out
@@ -125,12 +125,12 @@ final readonly class AssetTags
                 ObjectAccess::setProperty($tag, 'parent', null, true);
             } else {
                 $parent = $this->assetTagResolver->resolveReference($patch->parentId);
-                if ($parent instanceof UnprocessableContent) {
+                if ($parent instanceof UnprocessableContentResponse) {
                     return $parent;
                 }
                 for ($ancestor = $parent; $ancestor !== null; $ancestor = $ancestor->getParent()) {
                     if ($ancestor === $tag) {
-                        return UnprocessableContent::because('An asset tag can\'t be moved into itself or one of its descendants');
+                        return UnprocessableContentResponse::because('An asset tag can\'t be moved into itself or one of its descendants');
                     }
                 }
                 if ($tag->getParent() !== $parent) {
@@ -154,10 +154,10 @@ final readonly class AssetTags
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETTAGS_DELETE],
         ],
     )]
-    public function delete(Schema\AssetTagId $assetTagId): ?NotFound
+    public function delete(Schema\AssetTagId $assetTagId): ?NotFoundResponse
     {
         $tag = $this->assetTagResolver->resolve($assetTagId);
-        if ($tag instanceof NotFound) {
+        if ($tag instanceof NotFoundResponse) {
             return $tag;
         }
         // deepest first: the children remove orphans (orphanRemoval) anyway, but not from the assets
