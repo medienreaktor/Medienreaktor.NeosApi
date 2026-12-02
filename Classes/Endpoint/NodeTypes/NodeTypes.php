@@ -6,9 +6,6 @@ namespace Neos\Api\Endpoint\NodeTypes;
 
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Infrastructure\ContentRepository\ContentRepositoryFinder;
-use Neos\Api\Infrastructure\ContentRepository\NodeTypeUi;
-use Neos\Api\Infrastructure\I18n\Labels;
-use Neos\Api\Infrastructure\I18n\LabelTranslator;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\IncludePaths;
@@ -38,8 +35,6 @@ final readonly class NodeTypes
      */
     public function __construct(
         private ContentRepositoryFinder $contentRepositoryFinder,
-        private LabelTranslator $labelTranslator,
-        private NodeTypeUi $nodeTypeUi,
         #[Flow\InjectConfiguration(path: 'nodeTypes.groups', package: 'Neos.Neos')]
         ?array $groups,
     ) {
@@ -71,13 +66,12 @@ final readonly class NodeTypes
         }
         $nodeTypeManager = $this->nodeTypeManager($contentRepositoryId);
         if ($nodeTypeManager === null) {
-            return NotFound::contentRepository($contentRepositoryId->value);
+            return NotFound::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
         }
         $superType = $filterBySuperType;
         if ($superType !== null && !$nodeTypeManager->hasNodeType($superType->value)) {
             return BadRequest::because(sprintf('There is no node type %s', $superType->value));
         }
-        $labels = $this->labelTranslator->forAcceptLanguage($acceptLanguage);
         $nodeTypes = $nodeTypeManager->getNodeTypes();
         if ($superType !== null) {
             $nodeTypes = array_filter($nodeTypes, static fn (Core\NodeType\NodeType $nodeType) => $nodeType->isOfType($superType->value));
@@ -85,11 +79,10 @@ final readonly class NodeTypes
         ksort($nodeTypes);
         // the same for every node type, computed once
         $candidates = $include->includes('allowedChildNodeTypes') || $include->includes('tetheredChildNodes') ? Schema\NodeType::childNodeTypeCandidates($nodeTypeManager) : [];
-        return Schema\NodeTypeListing::of(new Schema\NodeTypeList(...array_map(
-            fn (Core\NodeType\NodeType $nodeType) => Schema\NodeType::from(
+        $items = [];
+        foreach ($nodeTypes as $nodeType) {
+            $items[] = Schema\NodeType::from(
                 $nodeType,
-                $labels,
-                $this->nodeTypeUi,
                 $nodeTypeManager,
                 $candidates,
                 withProperties: $include->includes('properties'),
@@ -97,19 +90,19 @@ final readonly class NodeTypes
                 withConfiguration: $include->includes('configuration'),
                 withAllowedChildNodeTypes: $include->includes('allowedChildNodeTypes'),
                 withTetheredChildNodes: $include->includes('tetheredChildNodes'),
-            ),
-            array_values($nodeTypes),
-        )), $this->groups($labels));
+            );
+        }
+        return Schema\NodeTypeListing::from(new Schema\NodeTypeList(...$items), $this->groups());
     }
 
     /**
      * The groups of the settings in the order of their positions, ones set to null left out
      */
-    private function groups(Labels $labels): Schema\NodeTypeGroupList
+    private function groups(): Schema\NodeTypeGroupList
     {
         $groups = [];
         foreach ((new PositionalArraySorter(array_filter($this->groups, is_array(...))))->toArray() as $name => $configuration) {
-            $groups[] = Schema\NodeTypeGroup::from((string)$name, $configuration, $labels);
+            $groups[] = Schema\NodeTypeGroup::from((string)$name, $configuration);
         }
         return new Schema\NodeTypeGroupList(...$groups);
     }
@@ -131,7 +124,7 @@ final readonly class NodeTypes
     ): Schema\NodeType|NotFound {
         $nodeTypeManager = $this->nodeTypeManager($contentRepositoryId);
         if ($nodeTypeManager === null) {
-            return NotFound::contentRepository($contentRepositoryId->value);
+            return NotFound::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
         }
         $nodeType = $nodeTypeManager->getNodeType($nodeTypeName->value);
         if ($nodeType === null) {
@@ -139,8 +132,6 @@ final readonly class NodeTypes
         }
         return Schema\NodeType::from(
             $nodeType,
-            $this->labelTranslator->forAcceptLanguage($acceptLanguage),
-            $this->nodeTypeUi,
             $nodeTypeManager,
             Schema\NodeType::childNodeTypeCandidates($nodeTypeManager),
             withProperties: true,

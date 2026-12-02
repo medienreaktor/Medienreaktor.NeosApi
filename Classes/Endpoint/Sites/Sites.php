@@ -67,7 +67,7 @@ final readonly class Sites
     )]
     public function list(): Schema\SiteListing
     {
-        return Schema\SiteListing::of(new Schema\SiteList(...array_map(
+        return Schema\SiteListing::from(new Schema\SiteList(...array_map(
             $this->site(...),
             $this->siteRepository->findAll()->toArray(),
         )));

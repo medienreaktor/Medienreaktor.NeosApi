@@ -96,7 +96,7 @@ final readonly class Views
         foreach ($this->views as $name => $view) {
             $views[] = new Schema\View(Schema\ViewName::fromString((string)$name), $view['description'] ?? null);
         }
-        return Schema\ViewListing::of(new Schema\ViewList(...$views));
+        return Schema\ViewListing::from(new Schema\ViewList(...$views));
     }
 
     #[Operation(

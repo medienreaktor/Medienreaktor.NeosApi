@@ -22,6 +22,11 @@ final readonly class ContentRepositoryId implements ProvidesSchema
         return Schematic::instantiate(self::class, $value)->valueOrThrow();
     }
 
+    public static function from(SharedModel\ContentRepository\ContentRepositoryId $id): self
+    {
+        return self::fromString($id->value);
+    }
+
     public function toContentRepositoryId(): SharedModel\ContentRepository\ContentRepositoryId
     {
         // can't throw: the schema has the same rules

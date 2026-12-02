@@ -33,7 +33,7 @@ final readonly class MultipartForm
     ) {
     }
 
-    public static function of(ServerRequestInterface $request): self
+    public static function from(ServerRequestInterface $request): self
     {
         $fields = $request->getParsedBody();
         $files = $request->getUploadedFiles();

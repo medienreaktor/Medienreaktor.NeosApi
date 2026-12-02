@@ -93,10 +93,7 @@ final readonly class Assets
     )]
     public function listSources(): Schema\AssetSourceListing
     {
-        return Schema\AssetSourceListing::of(new Schema\AssetSourceList(...array_map(
-            Schema\AssetSource::from(...),
-            array_values($this->assetSourceService->getAssetSources()),
-        )));
+        return Schema\AssetSourceListing::from(Schema\AssetSourceList::from($this->assetSourceService->getAssetSources()));
     }
 
     #[Operation(
@@ -221,10 +218,11 @@ final readonly class Assets
         $image = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
         $variants = $image instanceof Model\Image ? $image->getVariants() : [];
         usort($variants, static fn (Model\ImageVariant $a, Model\ImageVariant $b) => $a->getLastModified() <=> $b->getLastModified());
-        return Schema\AssetListing::of(new Schema\AssetList(...array_map(
-            fn (Model\ImageVariant $variant) => $this->asset($this->assetSourceFinder->neosProxy($variant)),
-            $variants,
-        )));
+        $items = [];
+        foreach ($variants as $variant) {
+            $items[] = $this->asset($this->assetSourceFinder->neosProxy($variant));
+        }
+        return Schema\AssetListing::from(new Schema\AssetList(...$items));
     }
 
     #[Operation(
@@ -422,7 +420,7 @@ final readonly class Assets
         if (!AssetSourceFinder::isNeos($assetSource)) {
             return UnprocessableContent::because(sprintf('The asset source %s takes no uploads, only neos does', $assetSourceId->value));
         }
-        $upload = AssetUpload::fromForm(MultipartForm::of($request), $this->assetTagResolver, $this->assetCollectionResolver);
+        $upload = AssetUpload::fromForm(MultipartForm::from($request), $this->assetTagResolver, $this->assetCollectionResolver);
         if (!$upload instanceof AssetUpload) {
             return $upload;
         }
@@ -465,7 +463,7 @@ final readonly class Assets
         if (!$asset instanceof Model\Asset) {
             return $asset;
         }
-        $form = MultipartForm::of($request);
+        $form = MultipartForm::from($request);
         $file = $form->file('file');
         if ($file === null) {
             return BadRequest::because($form->uploadError('file'));
@@ -569,7 +567,7 @@ final readonly class Assets
             return UnprocessableContent::because(sprintf('The crop isn\'t inside the image of %d×%d pixels', $image->getWidth(), $image->getHeight()));
         }
         foreach ($image->getVariants() as $variant) {
-            if ($variant->getPresetIdentifier() === null && count($variant->getAdjustments()) === 1 && Schema\CropRectangle::of($variant) == $crop) {
+            if ($variant->getPresetIdentifier() === null && count($variant->getAdjustments()) === 1 && Schema\CropRectangle::from($variant) == $crop) {
                 return $this->neosAsset($variant);
             }
         }

@@ -53,10 +53,7 @@ final readonly class Site implements ProvidesSchema
             $site->isOnline(),
             ContentRepositoryId::fromString($site->getConfiguration()->contentRepositoryId->value),
             PackageKey::fromString($site->getSiteResourcesPackageKey()),
-            new DomainList(...array_map(
-                static fn (Model\Domain $domain) => Domain::from($domain, $persistenceManager),
-                $domains,
-            )),
+            DomainList::from($domains, $persistenceManager),
             $primaryDomain !== null ? (string)$primaryDomain : null,
             $siteNode !== null ? NodeAggregateId::fromString($siteNode->aggregateId->value) : null,
             DimensionSpacePoint::from($site->getConfiguration()->defaultDimensionSpacePoint),

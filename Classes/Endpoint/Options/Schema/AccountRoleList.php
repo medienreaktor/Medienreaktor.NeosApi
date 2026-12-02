@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Options\Schema;
 
+use Neos\Flow\Security\Policy\Role;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
@@ -23,6 +24,22 @@ final readonly class AccountRoleList implements ProvidesSchema, \IteratorAggrega
     public function __construct(AccountRole ...$roles)
     {
         $this->roles = array_values($roles);
+    }
+
+    /**
+     * The roles sorted by label, then identifier
+     *
+     * @param iterable<Role> $roles
+     */
+    public static function from(iterable $roles): self
+    {
+        $roles = [...$roles];
+        usort($roles, static fn (Role $a, Role $b) => strcasecmp($a->getLabel(), $b->getLabel()) ?: strcmp($a->getIdentifier(), $b->getIdentifier()));
+        $accountRoles = [];
+        foreach ($roles as $role) {
+            $accountRoles[] = AccountRole::from($role);
+        }
+        return new self(...$accountRoles);
     }
 
     public static function schema(): Schema

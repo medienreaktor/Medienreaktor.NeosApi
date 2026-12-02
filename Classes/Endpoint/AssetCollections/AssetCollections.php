@@ -48,7 +48,7 @@ final readonly class AssetCollections
     {
         /** @var iterable<Model\AssetCollection> $assetCollections */
         $assetCollections = $this->assetCollectionRepository->findAll();
-        return Schema\AssetCollectionListing::of(new Schema\AssetCollectionList(
+        return Schema\AssetCollectionListing::from(new Schema\AssetCollectionList(
             ...$this->read($assetCollections),
         ));
     }

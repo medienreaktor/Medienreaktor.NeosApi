@@ -41,7 +41,7 @@ final readonly class WorkspaceResolver
     {
         $contentRepository = $this->contentRepositoryFinder->find($contentRepositoryId->toContentRepositoryId());
         if ($contentRepository === null) {
-            return NotFound::contentRepository($contentRepositoryId->value);
+            return NotFound::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
         }
         $notFound = NotFound::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         $workspace = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());

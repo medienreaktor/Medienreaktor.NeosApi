@@ -4,19 +4,15 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Options;
 
-use Neos\Api\Infrastructure\I18n\LabelTranslator;
 use Neos\Api\Security\AccountPrivileges;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiCaller;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Schema\AcceptLanguage;
-use Neos\Api\Shared\Schema\PackageKey;
-use Neos\ContentRepository\Core\NodeType\NodeType;
 use Neos\ContentRepository\Core\SharedModel\ContentRepository\ContentRepositoryId;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\Flow\Annotations as Flow;
 use Neos\Flow\Package\PackageManager;
-use Neos\Flow\Security\Policy\Role;
 use Neos\Neos\Domain\Service\NodeTypeNameFactory;
 use Neos\OpenApi\Attributes\AuthContext;
 use Neos\OpenApi\Attributes\Operation;
@@ -48,7 +44,6 @@ final readonly class Options
     public function __construct(
         private PackageManager $packageManager,
         private ContentRepositoryRegistry $contentRepositoryRegistry,
-        private LabelTranslator $labelTranslator,
         private AccountPrivileges $accountPrivileges,
         #[Flow\InjectConfiguration(path: 'sitePresets.default.contentRepository', package: 'Neos.Neos')]
         string $defaultContentRepository,
@@ -77,16 +72,9 @@ final readonly class Options
         #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
     ): Schema\SiteCreationOptions {
         $nodeTypeManager = $this->contentRepositoryRegistry->get($this->contentRepositoryForNewSites)->getNodeTypeManager();
-        $labels = $this->labelTranslator->forAcceptLanguage($acceptLanguage);
         return new Schema\SiteCreationOptions(
-            new Schema\PackageKeyList(...array_map(
-                PackageKey::fromString(...),
-                array_keys($this->packageManager->getFilteredPackages('available', 'neos-site')),
-            )),
-            new Schema\SiteNodeTypeList(...array_map(
-                static fn (NodeType $nodeType) => Schema\SiteNodeType::from($nodeType, $labels),
-                array_values($nodeTypeManager->getSubNodeTypes(NodeTypeNameFactory::forSite(), false)),
-            )),
+            Schema\PackageKeyList::from($this->packageManager->getFilteredPackages('available', 'neos-site')),
+            Schema\SiteNodeTypeList::from($nodeTypeManager->getSubNodeTypes(NodeTypeNameFactory::forSite(), false)),
         );
     }
 
@@ -102,9 +90,7 @@ final readonly class Options
     )]
     public function users(#[AuthContext] ApiCaller $caller): Schema\UserOptions
     {
-        $roles = array_values($this->accountPrivileges->assignableRoles($caller->account));
-        usort($roles, static fn (Role $a, Role $b) => strcasecmp($a->getLabel(), $b->getLabel()) ?: strcmp($a->getIdentifier(), $b->getIdentifier()));
-        return new Schema\UserOptions(new Schema\AccountRoleList(...array_map(Schema\AccountRole::from(...), $roles)));
+        return new Schema\UserOptions(Schema\AccountRoleList::from($this->accountPrivileges->assignableRoles($caller->account)));
     }
 
     #[Operation(

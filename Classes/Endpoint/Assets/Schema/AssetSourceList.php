@@ -6,6 +6,7 @@ namespace Neos\Api\Endpoint\Assets\Schema;
 
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
+use Neos\Media\Domain\Model\AssetSource\AssetSourceInterface;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
 /**
@@ -23,6 +24,18 @@ final readonly class AssetSourceList implements ProvidesSchema, \IteratorAggrega
     public function __construct(AssetSource ...$assetSources)
     {
         $this->assetSources = array_values($assetSources);
+    }
+
+    /**
+     * @param iterable<AssetSourceInterface> $assetSources
+     */
+    public static function from(iterable $assetSources): self
+    {
+        $items = [];
+        foreach ($assetSources as $assetSource) {
+            $items[] = AssetSource::from($assetSource);
+        }
+        return new self(...$items);
     }
 
     public static function schema(): Schema

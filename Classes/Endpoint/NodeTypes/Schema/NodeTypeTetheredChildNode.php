@@ -39,7 +39,7 @@ final readonly class NodeTypeTetheredChildNode implements ProvidesSchema
         return new self(
             $definition->name->value,
             NodeTypeName::fromString($definition->nodeTypeName->value),
-            NodeTypeNameList::from(...array_filter(
+            NodeTypeNameList::from(array_filter(
                 $candidates,
                 static fn (Core\NodeType\NodeType $candidate) => $nodeTypeManager->isNodeTypeAllowedAsChildToTetheredNode(
                     $parentNodeType->name,

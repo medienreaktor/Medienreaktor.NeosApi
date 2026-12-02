@@ -20,7 +20,7 @@ final readonly class AssetListing implements ProvidesSchema
     ) {
     }
 
-    public static function of(AssetList $data): self
+    public static function from(AssetList $data): self
     {
         return new self($data, new ListingMeta(count($data->assets)));
     }

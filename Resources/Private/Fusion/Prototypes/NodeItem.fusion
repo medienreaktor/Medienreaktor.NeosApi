@@ -12,7 +12,7 @@ prototype(Neos.Api:NodeItem) < prototype(Neos.Fusion:Component) {
         # null for nodes without a name
         name = ${props.node.name.value}
         nodeType = ${props.node.nodeTypeName.value}
-        nodeTypeLabel = ${Neos.Api.Node.nodeTypeLabel(props.node, request)}
+        nodeTypeLabel = ${Neos.Api.Node.nodeTypeLabel(props.node)}
         icon = ${Neos.Api.Node.nodeTypeIcon(props.node)}
         label = ${Neos.Api.Node.label(props.node)}
         # regular, tethered (created with its parent, can't be removed or moved) or root

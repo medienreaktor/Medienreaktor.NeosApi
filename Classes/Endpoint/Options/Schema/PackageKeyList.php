@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Options\Schema;
 
 use Neos\Api\Shared\Schema\PackageKey;
+use Neos\Flow\Package\PackageInterface;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
@@ -24,6 +25,18 @@ final readonly class PackageKeyList implements ProvidesSchema, \IteratorAggregat
     public function __construct(PackageKey ...$packageKeys)
     {
         $this->packageKeys = array_values($packageKeys);
+    }
+
+    /**
+     * @param iterable<PackageInterface> $packages
+     */
+    public static function from(iterable $packages): self
+    {
+        $packageKeys = [];
+        foreach ($packages as $package) {
+            $packageKeys[] = PackageKey::fromString($package->getPackageKey());
+        }
+        return new self(...$packageKeys);
     }
 
     public static function schema(): Schema

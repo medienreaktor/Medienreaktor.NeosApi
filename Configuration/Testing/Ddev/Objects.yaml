@@ -1,0 +1,3 @@
+# Compile the schema once and empty the tables between tests, instead of rebuilding the database for every test
+Neos\Flow\Persistence\PersistenceManagerInterface:
+  className: Neos\Api\Tests\Functional\Fixtures\ReusedSchemaPersistenceManager

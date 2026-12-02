@@ -5,24 +5,25 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\ContentRepositories\Schema;
 
 use Neos\Api\Shared\Schema\ListingMeta;
+use Neos\ContentRepository\Core\SharedModel;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
 /**
- * All content repositories, as JSON:API's top level: the items in data, the total in meta. Not paged, so no links
+ * The IDs of all content repositories, as JSON:API's top level: the items in data, the total in meta. Not paged, so no links
  */
 final readonly class ContentRepositoryListing implements ProvidesSchema
 {
     public function __construct(
-        public ContentRepositoryList $data,
+        public ContentRepositoryIdList $data,
         public ListingMeta $meta,
     ) {
     }
 
-    public static function of(ContentRepositoryList $data): self
+    public static function from(SharedModel\ContentRepository\ContentRepositoryIds $ids): self
     {
-        return new self($data, new ListingMeta(count($data->contentRepositories)));
+        return new self(ContentRepositoryIdList::from($ids), new ListingMeta($ids->count()));
     }
 
     public static function schema(): Schema

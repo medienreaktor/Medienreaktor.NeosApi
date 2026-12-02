@@ -20,7 +20,7 @@ final readonly class DataSourceListing implements ProvidesSchema
     ) {
     }
 
-    public static function of(DataSourceList $data): self
+    public static function from(DataSourceList $data): self
     {
         return new self($data, new ListingMeta(count($data->dataSources)));
     }

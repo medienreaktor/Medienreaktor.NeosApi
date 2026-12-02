@@ -155,10 +155,11 @@ final readonly class ChangeDiffer
         sort($names);
         $values = $this->nodeSerializer->properties($node->properties);
         $baseValues = $baseNode !== null ? $this->nodeSerializer->properties($baseNode->properties) : [];
-        return new PropertyDiffList(...array_map(
-            static fn (string $name) => new PropertyDiff($name, $baseValues[$name] ?? null, $values[$name] ?? null),
-            $names,
-        ));
+        $diffs = [];
+        foreach ($names as $name) {
+            $diffs[] = new PropertyDiff($name, $baseValues[$name] ?? null, $values[$name] ?? null);
+        }
+        return new PropertyDiffList(...$diffs);
     }
 
     /**

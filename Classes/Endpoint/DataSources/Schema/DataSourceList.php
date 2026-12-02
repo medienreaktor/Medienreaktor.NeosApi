@@ -25,6 +25,22 @@ final readonly class DataSourceList implements ProvidesSchema, \IteratorAggregat
         $this->dataSources = array_values($dataSources);
     }
 
+    /**
+     * The data sources sorted by ID
+     *
+     * @param iterable<string> $ids
+     */
+    public static function from(iterable $ids): self
+    {
+        $ids = [...$ids];
+        sort($ids);
+        $dataSources = [];
+        foreach ($ids as $id) {
+            $dataSources[] = new DataSource(DataSourceId::fromString($id));
+        }
+        return new self(...$dataSources);
+    }
+
     public static function schema(): Schema
     {
         static $schema = null;

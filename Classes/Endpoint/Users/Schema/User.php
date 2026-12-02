@@ -38,10 +38,7 @@ final readonly class User implements ProvidesSchema
             $user->getName()->getLastName(),
             EmailAddress::primaryOf($user),
             $user->isActive(),
-            new AccountList(...array_map(
-                Account::from(...),
-                self::accountsOf($user),
-            )),
+            AccountList::from(self::accountsOf($user)),
         );
     }
 

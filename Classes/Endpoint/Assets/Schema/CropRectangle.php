@@ -28,7 +28,7 @@ final readonly class CropRectangle implements ProvidesSchema
     /**
      * The crop of the variant, null if it has none
      */
-    public static function of(ImageVariant $variant): ?self
+    public static function from(ImageVariant $variant): ?self
     {
         foreach ($variant->getAdjustments() as $adjustment) {
             if ($adjustment instanceof CropImageAdjustment) {

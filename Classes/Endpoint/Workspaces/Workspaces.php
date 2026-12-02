@@ -142,7 +142,7 @@ final readonly class Workspaces
     ): Schema\WorkspaceListing|NotFound {
         $contentRepository = $this->contentRepositoryFinder->find($contentRepositoryId->toContentRepositoryId());
         if ($contentRepository === null) {
-            return NotFound::contentRepository($contentRepositoryId->value);
+            return NotFound::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
         }
         $workspaces = [];
         foreach ($contentRepository->findWorkspaces() as $workspace) {
@@ -157,7 +157,7 @@ final readonly class Workspaces
             );
         }
         ksort($workspaces);
-        return Schema\WorkspaceListing::of(new Schema\WorkspaceList(...array_values($workspaces)));
+        return Schema\WorkspaceListing::from(new Schema\WorkspaceList(...array_values($workspaces)));
     }
 
     #[Operation(
@@ -199,7 +199,7 @@ final readonly class Workspaces
     ): WorkspaceCreated|NotFound|Forbidden|Conflict|UnprocessableContent {
         $contentRepository = $this->contentRepositoryFinder->find($contentRepositoryId->toContentRepositoryId());
         if ($contentRepository === null) {
-            return NotFound::contentRepository($contentRepositoryId->value);
+            return NotFound::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
         }
         $classification = $newWorkspace->classification();
         if ($classification !== Schema\WorkspaceClassification::SHARED && $classification !== Schema\WorkspaceClassification::PERSONAL) {
@@ -599,7 +599,7 @@ final readonly class Workspaces
                 $exception instanceof PartialWorkspaceRebaseFailed => sprintf('The other changes of the workspace %s depend on the ones to discard, discard more of them or all', $name->value),
                 default => sprintf('The changes of the workspace %s to keep conflict with its base workspace %s, which changed meanwhile', $name->value, $baseName),
             };
-            return WorkspaceConflict::of($exception, $workspace, $detail);
+            return WorkspaceConflict::from($exception, $workspace, $detail);
         } catch (NodeAggregateCurrentlyDoesNotExist) {
             // checked before, removed meanwhile
             return WorkspaceConflict::removedMeanwhile(sprintf('A selected site or document was removed from the workspace %s meanwhile', $name->value));
@@ -743,7 +743,7 @@ final readonly class Workspaces
             return Forbidden::because(sprintf('You may not write to the workspace %s', $workspaceName->value));
         } catch (WorkspaceRebaseFailed $exception) {
             // nothing changed, the workspace has its content stream still
-            return WorkspaceConflict::of($exception, $workspace, sprintf('The changes of the workspace %s conflict with its base workspace %s, nothing was rebased. Rebase with strategy force to drop the conflicting changes and keep the others.', $workspaceName->value, $workspace->workspace->baseWorkspaceName->value));
+            return WorkspaceConflict::from($exception, $workspace, sprintf('The changes of the workspace %s conflict with its base workspace %s, nothing was rebased. Rebase with strategy force to drop the conflicting changes and keep the others.', $workspaceName->value, $workspace->workspace->baseWorkspaceName->value));
         }
         return $this->workspaceOf($workspace);
     }
@@ -770,13 +770,9 @@ final readonly class Workspaces
         if (!$workspace->permissions->manage) {
             return Forbidden::because(sprintf('You may not manage the workspace %s, only its managers see its roles', $workspaceName->value));
         }
-        $assignments = array_map(
-            Schema\WorkspaceRoleAssignment::from(...),
-            iterator_to_array($this->workspaceService->getWorkspaceRoleAssignments($workspace->contentRepository->id, $workspace->workspace->workspaceName), false),
-        );
-        // the repository sorts by its own (uppercase) values, the order is the API's to keep
-        usort($assignments, static fn (Schema\WorkspaceRoleAssignment $a, Schema\WorkspaceRoleAssignment $b) => [$a->subject->type->value, $a->subject->id->value] <=> [$b->subject->type->value, $b->subject->id->value]);
-        return Schema\WorkspaceRoleAssignmentListing::of(new Schema\WorkspaceRoleAssignmentList(...$assignments));
+        return Schema\WorkspaceRoleAssignmentListing::from(Schema\WorkspaceRoleAssignmentList::from(
+            $this->workspaceService->getWorkspaceRoleAssignments($workspace->contentRepository->id, $workspace->workspace->workspaceName),
+        ));
     }
 
     #[Operation(

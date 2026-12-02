@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\NodeTypes\Schema;
 
-use Neos\Api\Infrastructure\I18n\Labels;
+use Neos\Api\Infrastructure\I18n\Label;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
@@ -29,12 +29,12 @@ final readonly class NodeTypeReference implements ProvidesSchema
     /**
      * @param array<string, mixed> $configuration
      */
-    public static function from(string $name, array $configuration, Labels $labels): self
+    public static function from(string $name, array $configuration): self
     {
         $maxItems = $configuration['constraints']['maxItems'] ?? null;
         return new self(
             $name,
-            $labels->label($configuration['ui']['label'] ?? null),
+            Label::translate($configuration['ui']['label'] ?? null),
             is_int($maxItems) ? $maxItems : null,
         );
     }

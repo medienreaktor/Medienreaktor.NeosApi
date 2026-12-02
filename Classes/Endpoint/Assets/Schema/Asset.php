@@ -80,7 +80,7 @@ final readonly class Asset implements ProvidesSchema
             $proxy->getLabel(),
             $proxy->getFilename(),
             $proxy->getMediaType(),
-            AssetType::of($asset, $proxy->getMediaType()),
+            AssetType::fromAsset($asset, $proxy->getMediaType()),
             $proxy->getFileSize(),
             $proxy->getLastModified()->format(\DateTimeInterface::ATOM),
             // the neos source has 0 for none
@@ -92,13 +92,10 @@ final readonly class Asset implements ProvidesSchema
             $local?->getTitle(),
             $local?->getCaption(),
             $local?->getCopyrightNotice(),
-            $local !== null ? AssetTagReferenceList::of($local->getTags(), $persistenceManager) : null,
-            $local !== null ? new AssetCollectionReferenceList(...array_map(
-                static fn (Model\AssetCollection $assetCollection) => AssetCollectionReference::from($assetCollection, $persistenceManager),
-                self::sorted($local->getAssetCollections()->toArray(), static fn (Model\AssetCollection $assetCollection) => $assetCollection->getTitle()),
-            )) : null,
+            $local !== null ? AssetTagReferenceList::from($local->getTags(), $persistenceManager) : null,
+            $local !== null ? AssetCollectionReferenceList::from($local->getAssetCollections(), $persistenceManager) : null,
             $local instanceof Model\ImageVariant ? AssetId::fromString($persistenceManager->getIdentifierByObject($local->getOriginalAsset())) : null,
-            $local instanceof Model\ImageVariant ? CropRectangle::of($local) : null,
+            $local instanceof Model\ImageVariant ? CropRectangle::from($local) : null,
             $local === null && $proxy instanceof SupportsIptcMetadataInterface ? AssetIptc::from($proxy) : null,
         );
     }
@@ -107,18 +104,5 @@ final readonly class Asset implements ProvidesSchema
     {
         static $schema = null;
         return $schema ??= AutoDiscoveringSchema::analyze(self::class);
-    }
-
-    /**
-     * @template T of object
-     * @param array<T> $items
-     * @param \Closure(T): string $label
-     * @return list<T>
-     */
-    private static function sorted(array $items, \Closure $label): array
-    {
-        $items = array_values($items);
-        usort($items, static fn (object $a, object $b) => strcasecmp($label($a), $label($b)));
-        return $items;
     }
 }

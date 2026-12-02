@@ -26,12 +26,16 @@ final readonly class NodeTypeNameList implements ProvidesSchema, \IteratorAggreg
         $this->names = array_values($names);
     }
 
-    public static function from(Core\NodeType\NodeType ...$nodeTypes): self
+    /**
+     * @param iterable<Core\NodeType\NodeType> $nodeTypes
+     */
+    public static function from(iterable $nodeTypes): self
     {
-        return new self(...array_map(
-            static fn (Core\NodeType\NodeType $nodeType) => NodeTypeName::fromString($nodeType->name->value),
-            array_values($nodeTypes),
-        ));
+        $names = [];
+        foreach ($nodeTypes as $nodeType) {
+            $names[] = NodeTypeName::fromString($nodeType->name->value);
+        }
+        return new self(...$names);
     }
 
     public static function schema(): Schema

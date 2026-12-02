@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\NodeTypes\Schema;
 
-use Neos\Api\Infrastructure\I18n\Labels;
+use Neos\Api\Infrastructure\I18n\Label;
 use Neos\JsonSchema\AnyOfSchema;
 use Neos\JsonSchema\BooleanSchema;
 use Neos\JsonSchema\IntegerSchema;
@@ -33,12 +33,12 @@ final readonly class NodeTypeGroup implements ProvidesSchema
     /**
      * @param array<string, mixed> $configuration the group's settings
      */
-    public static function from(string $name, array $configuration, Labels $labels): self
+    public static function from(string $name, array $configuration): self
     {
         $position = $configuration['position'] ?? null;
         return new self(
             $name,
-            $labels->label($configuration['label'] ?? null) ?? $name,
+            Label::translate($configuration['label'] ?? null) ?? $name,
             is_int($position) || is_string($position) ? $position : null,
             ($configuration['collapsed'] ?? false) === true,
         );

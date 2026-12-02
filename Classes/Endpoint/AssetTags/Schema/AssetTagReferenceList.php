@@ -30,14 +30,15 @@ final readonly class AssetTagReferenceList implements ProvidesSchema, \IteratorA
     /**
      * @param iterable<Model\Tag> $tags
      */
-    public static function of(iterable $tags, PersistenceManagerInterface $persistenceManager): self
+    public static function from(iterable $tags, PersistenceManagerInterface $persistenceManager): self
     {
         $tags = [...$tags];
         usort($tags, static fn (Model\Tag $a, Model\Tag $b) => strcasecmp($a->getLabel(), $b->getLabel()));
-        return new self(...array_map(
-            static fn (Model\Tag $tag) => AssetTagReference::from($tag, $persistenceManager),
-            $tags,
-        ));
+        $items = [];
+        foreach ($tags as $tag) {
+            $items[] = AssetTagReference::from($tag, $persistenceManager);
+        }
+        return new self(...$items);
     }
 
     public static function schema(): Schema

@@ -21,7 +21,7 @@ final readonly class WorkspaceRoleAssignmentListing implements ProvidesSchema
     ) {
     }
 
-    public static function of(WorkspaceRoleAssignmentList $data): self
+    public static function from(WorkspaceRoleAssignmentList $data): self
     {
         return new self($data, new ListingMeta(count($data->assignments)));
     }

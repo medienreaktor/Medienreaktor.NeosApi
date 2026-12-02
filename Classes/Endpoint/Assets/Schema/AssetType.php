@@ -23,7 +23,7 @@ enum AssetType: string implements ProvidesSchema
     /**
      * The type of the asset in Neos, else (a remote asset) of its media type
      */
-    public static function of(?Model\AssetInterface $asset, string $mediaType): self
+    public static function fromAsset(?Model\AssetInterface $asset, string $mediaType): self
     {
         return match (true) {
             $asset instanceof Model\ImageInterface => self::IMAGE,

@@ -51,12 +51,7 @@ final readonly class DataSources
     )]
     public function list(): Schema\DataSourceListing
     {
-        $ids = array_map('strval', array_keys(DataSourceController::getDataSources($this->objectManager)));
-        sort($ids);
-        return Schema\DataSourceListing::of(new Schema\DataSourceList(...array_map(
-            static fn (string $id) => new Schema\DataSource(Schema\DataSourceId::fromString($id)),
-            $ids,
-        )));
+        return Schema\DataSourceListing::from(Schema\DataSourceList::from(array_map('strval', array_keys(DataSourceController::getDataSources($this->objectManager)))));
     }
 
     #[Operation(
@@ -102,7 +97,7 @@ final readonly class DataSources
         /** @var DataSourceInterface $dataSource */
         $dataSource = $this->objectManager->get($className);
         try {
-            return DataSourceResult::of($dataSource->getData($node, Arguments::values($request)));
+            return DataSourceResult::from($dataSource->getData($node, Arguments::values($request)));
         } catch (\Throwable $throwable) {
             $this->logger->error(sprintf('The data source %s failed: %s', $dataSourceId->value, $throwable->getMessage()), ['exception' => $throwable]);
             return DataSourceFailed::because(sprintf('The data source %s failed', $dataSourceId->value));

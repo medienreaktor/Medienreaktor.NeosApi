@@ -25,18 +25,14 @@ class ContentRepositoriesTest extends EndpointTestCase
     }
 
     #[Test]
-    public function listsTheContentRepositoriesForEditors(): void
+    public function listsTheContentRepositoryIdsForEditors(): void
     {
-        $this->requireContentRepository();
         $response = $this->get('/api/cr', $this->token('editor-machine', 'contentrepositories.read'));
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        $contentRepositories = self::json($response)['data'];
-        self::assertSame(count($contentRepositories), self::json($response)['meta']['total']);
-        self::assertContains('default', array_column($contentRepositories, 'id'));
-        foreach ($contentRepositories as $contentRepository) {
-            self::assertIsArray($contentRepository['dimensions']);
-        }
+        $ids = self::json($response)['data'];
+        self::assertSame(count($ids), self::json($response)['meta']['total']);
+        self::assertContains('default', $ids);
     }
 
     #[Test]
@@ -62,9 +58,9 @@ class ContentRepositoriesTest extends EndpointTestCase
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         $contentRepository = self::json($response);
-        // Neos.Demo's language dimension: icon: language, en_GB below en_US
+        // Neos.Demo's language dimension: icon: language (as configured), en_GB below en_US
         $language = $contentRepository['dimensions'][0];
-        self::assertSame(['language', 'fas fa-language'], [$language['id'], $language['icon']]);
+        self::assertSame(['language', 'language'], [$language['id'], $language['icon']]);
         self::assertSame(
             [['en_US', null, 0], ['en_GB', 'en_US', 1], ['de', null, 0]],
             array_map(static fn (array $value) => [$value['value'], $value['generalization'], $value['specializationDepth']], $language['values']),
@@ -85,7 +81,7 @@ class ContentRepositoriesTest extends EndpointTestCase
     }
 
     #[Test]
-    public function contentRepositoriesThatCantBeBuiltAreLeftOut(): void
+    public function contentRepositoriesThatCantBeBuiltAreListedButFailToGet(): void
     {
         $registry = $this->objectManager->get(ContentRepositoryRegistry::class);
         $settings = ObjectAccess::getProperty($registry, 'settings', true);
@@ -93,15 +89,17 @@ class ContentRepositoriesTest extends EndpointTestCase
         $broken['contentRepositories']['broken'] = ['preset' => 'nonexistent'];
         $registry->injectSettings($broken);
         try {
+            // a server error: the configuration's details aren't the client's business
             $response = $this->get('/api/cr/broken', $this->token('editor-machine', 'contentrepositories.read'));
-            self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-            self::assertSame('There is no content repository with the ID broken', self::json($response)['detail']);
+            self::assertSame(500, $response->getStatusCode(), (string)$response->getBody());
+            self::assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
+            self::assertSame('The content repository broken can\'t be built, its configuration is invalid', self::json($response)['detail']);
 
-            $this->requireContentRepository();
+            // the list only has the configured IDs, nothing is built
             $response = $this->get('/api/cr', $this->token('editor-machine', 'contentrepositories.read'));
             self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-            self::assertNotContains('broken', array_column(self::json($response)['data'], 'id'));
-            self::assertContains('default', array_column(self::json($response)['data'], 'id'));
+            self::assertContains('broken', self::json($response)['data']);
+            self::assertContains('default', self::json($response)['data']);
         } finally {
             $registry->injectSettings($settings);
         }

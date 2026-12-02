@@ -20,7 +20,7 @@ final readonly class NodeTypeListing implements ProvidesSchema
     ) {
     }
 
-    public static function of(NodeTypeList $data, NodeTypeGroupList $groups): self
+    public static function from(NodeTypeList $data, NodeTypeGroupList $groups): self
     {
         return new self($data, new NodeTypeListingMeta(count($data->nodeTypes), $groups));
     }

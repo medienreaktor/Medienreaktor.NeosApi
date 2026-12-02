@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\ContentRepositories\Schema;
 
+use Neos\ContentRepository\Core\Dimension;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
@@ -23,6 +24,18 @@ final readonly class ContentDimensionList implements ProvidesSchema, \IteratorAg
     public function __construct(ContentDimension ...$dimensions)
     {
         $this->dimensions = array_values($dimensions);
+    }
+
+    /**
+     * The dimensions ordered by priority
+     */
+    public static function from(Dimension\ContentDimensionSourceInterface $source): self
+    {
+        $dimensions = [];
+        foreach ($source->getContentDimensionsOrderedByPriority() as $dimension) {
+            $dimensions[] = ContentDimension::from($dimension);
+        }
+        return new self(...$dimensions);
     }
 
     public static function schema(): Schema

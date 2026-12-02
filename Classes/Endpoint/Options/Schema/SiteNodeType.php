@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Options\Schema;
 
 use Neos\Api\Endpoint\NodeTypes\Schema\NodeTypeName;
-use Neos\Api\Infrastructure\I18n\Labels;
+use Neos\Api\Infrastructure\I18n\Label;
 use Neos\ContentRepository\Core\NodeType\NodeType;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
@@ -25,11 +25,11 @@ final readonly class SiteNodeType implements ProvidesSchema
     ) {
     }
 
-    public static function from(NodeType $nodeType, Labels $labels): self
+    public static function from(NodeType $nodeType): self
     {
         return new self(
             NodeTypeName::fromString($nodeType->name->value),
-            $labels->label($nodeType->getLabel()) ?? $nodeType->name->value,
+            Label::translate($nodeType->getLabel()) ?? $nodeType->name->value,
         );
     }
 

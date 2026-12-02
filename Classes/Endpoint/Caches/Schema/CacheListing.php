@@ -20,7 +20,7 @@ final readonly class CacheListing implements ProvidesSchema
     ) {
     }
 
-    public static function of(CacheList $data): self
+    public static function from(CacheList $data): self
     {
         return new self($data, new ListingMeta(count($data->caches)));
     }

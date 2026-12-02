@@ -29,7 +29,7 @@ final readonly class DataSourceResult implements ApiResponse
      *
      * @throws \JsonException if it isn't JSON serializable
      */
-    public static function of(mixed $value): self
+    public static function from(mixed $value): self
     {
         return new self(JsonValues::decoded(json_decode(json_encode($value, JSON_THROW_ON_ERROR), flags: JSON_THROW_ON_ERROR)));
     }

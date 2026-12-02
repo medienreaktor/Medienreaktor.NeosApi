@@ -34,7 +34,7 @@ final readonly class AssetCollection implements ProvidesSchema
             AssetCollectionId::fromString($persistenceManager->getIdentifierByObject($assetCollection)),
             AssetCollectionTitle::fromString($assetCollection->getTitle()),
             $assetCount,
-            AssetTagReferenceList::of($assetCollection->getTags(), $persistenceManager),
+            AssetTagReferenceList::from($assetCollection->getTags(), $persistenceManager),
         );
     }
 

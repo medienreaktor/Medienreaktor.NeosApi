@@ -1,4 +1,10 @@
 Neos:
+  Flow:
+    security:
+      cryptography:
+        BCryptHashingStrategy:
+          # tests create users with passwords in their setUp(): the default cost 14 takes about a second per hash
+          cost: 4
   OAuth:
     issuer: 'http://localhost'
   Api:

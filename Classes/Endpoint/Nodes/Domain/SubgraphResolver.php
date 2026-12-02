@@ -57,7 +57,7 @@ final readonly class SubgraphResolver
         }
         $contentRepository = $this->contentRepositoryFinder->find($id);
         if ($contentRepository === null) {
-            return NotFound::contentRepository($id->value);
+            return NotFound::because(sprintf('There is no content repository with the ID %s', $id->value));
         }
         $point ??= $this->dimensionSpacePointFinder->findDefault($contentRepository);
         if ($point === null) {

@@ -213,8 +213,12 @@ final readonly class Nodes
             return $unknownNodeTypes;
         }
         [$nodes, $total] = $found;
+        $items = [];
+        foreach ($nodes as $node) {
+            $items[] = $this->node($node, $include, $hasChildrenOf);
+        }
         return new Schema\PaginatedNodeListing(
-            new Schema\NodeList(...array_map(fn (ContentGraph\Node $node) => $this->node($node, $include, $hasChildrenOf), $nodes)),
+            new Schema\NodeList(...$items),
             new ListingMeta($total),
             ListingLinks::for($request, $offset, $limit, $total),
         );
@@ -843,8 +847,12 @@ final readonly class Nodes
             return NotFound::because(sprintf('There is no node %s in the workspace %s', $nodeAggregateId->value, $workspace->workspace->workspaceName->value));
         }
         $covered = $this->contentSubgraphs->findCoveredDimensionSpacePoints($workspace->contentRepository, $workspace->workspace->workspaceName, $nodeAggregateId->toNodeAggregateId(), excludeDisabled: false) ?? [];
+        $items = [];
+        foreach ($variants as $variant) {
+            $items[] = $this->node($variant, $include);
+        }
         return new Schema\NodeVariantListing(
-            new Schema\NodeList(...array_map(fn (ContentGraph\Node $variant) => $this->node($variant, $include), $variants)),
+            new Schema\NodeList(...$items),
             new Schema\NodeVariantListingMeta(count($variants), Schema\DimensionSpacePointList::from($covered)),
         );
     }
@@ -1134,8 +1142,13 @@ final readonly class Nodes
      */
     private function ancestors(ContentGraph\Node $node): array
     {
-        $ancestors = $this->contentRepositoryRegistry->subgraphForNode($node)->findAncestorNodes($node->aggregateId, FindAncestorNodesFilter::create());
-        return array_values(array_filter(iterator_to_array($ancestors, false), static fn (ContentGraph\Node $ancestor) => !$ancestor->classification->isRoot()));
+        $ancestors = [];
+        foreach ($this->contentRepositoryRegistry->subgraphForNode($node)->findAncestorNodes($node->aggregateId, FindAncestorNodesFilter::create()) as $ancestor) {
+            if (!$ancestor->classification->isRoot()) {
+                $ancestors[] = $ancestor;
+            }
+        }
+        return $ancestors;
     }
 
     /**
@@ -1153,11 +1166,15 @@ final readonly class Nodes
      */
     private function nodeList(array $nodes, bool $includeReferences, ContentGraph\Filter\NodeType\NodeTypeCriteria|bool $hasChildren = false): Schema\NodeList
     {
-        return new Schema\NodeList(...array_map(fn (ContentGraph\Node $node) => Schema\Node::from(
-            $node,
-            $this->nodeSerializer,
-            $includeReferences,
-            hasChildren: $hasChildren !== false ? $this->nodeSerializer->hasChildren($node, $hasChildren === true ? null : $hasChildren) : null,
-        ), $nodes));
+        $items = [];
+        foreach ($nodes as $node) {
+            $items[] = Schema\Node::from(
+                $node,
+                $this->nodeSerializer,
+                $includeReferences,
+                hasChildren: $hasChildren !== false ? $this->nodeSerializer->hasChildren($node, $hasChildren === true ? null : $hasChildren) : null,
+            );
+        }
+        return new Schema\NodeList(...$items);
     }
 }

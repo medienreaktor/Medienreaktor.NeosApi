@@ -4,8 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\NodeTypes\Schema;
 
-use Neos\Api\Infrastructure\ContentRepository\NodeTypeUi;
-use Neos\Api\Infrastructure\I18n\Labels;
+use Neos\Api\Infrastructure\I18n\Label;
 use Neos\ContentRepository\Core;
 use Neos\JsonSchema\AnyOfSchema;
 use Neos\JsonSchema\BooleanSchema;
@@ -35,6 +34,8 @@ final readonly class NodeType implements ProvidesSchema
     private const array LABEL_KEYS = ['label', 'message', 'placeholder'];
 
     /**
+     * @param string $label ui.label translated, the node type's name if it has none
+     * @param string|null $icon ui.icon as configured, e.g. "file" or "fas fa-file", null if it has none
      * @param array<string, mixed>|\stdClass|null $configuration
      * @param NodeTypeNameList|null $allowedChildNodeTypes the node types nodes of this type may have as children
      *     (constraints.nodeTypes), neither abstract nor root ones. A tethered node, e.g. a page's main content
@@ -65,8 +66,6 @@ final readonly class NodeType implements ProvidesSchema
      */
     public static function from(
         Core\NodeType\NodeType $nodeType,
-        Labels $labels,
-        NodeTypeUi $nodeTypeUi,
         Core\NodeType\NodeTypeManager $nodeTypeManager,
         array $childNodeTypeCandidates,
         bool $withProperties,
@@ -75,23 +74,21 @@ final readonly class NodeType implements ProvidesSchema
         bool $withAllowedChildNodeTypes,
         bool $withTetheredChildNodes,
     ): self {
+        $icon = $nodeType->getConfiguration('ui.icon');
         $group = $nodeType->getConfiguration('ui.group');
         $position = $nodeType->getConfiguration('ui.position');
-        $configuration = $withConfiguration ? self::translateLabels($nodeType->getFullConfiguration(), $labels) : null;
+        $configuration = $withConfiguration ? self::translateLabels($nodeType->getFullConfiguration()) : null;
         return new self(
             NodeTypeName::fromString($nodeType->name->value),
-            $nodeTypeUi->label($nodeType, $labels),
-            $nodeTypeUi->icon($nodeType),
+            Label::translate($nodeType->getLabel()) ?? $nodeType->name->value,
+            is_string($icon) && $icon !== '' ? $icon : null,
             $nodeType->isAbstract(),
             $nodeType->isFinal(),
-            new NodeTypeNameList(...array_map(
-                static fn (string $name) => NodeTypeName::fromString($name),
-                array_keys($nodeType->getDeclaredSuperTypes()),
-            )),
+            NodeTypeNameList::from($nodeType->getDeclaredSuperTypes()),
             is_string($group) && $group !== '' ? $group : null,
             is_int($position) || is_string($position) ? $position : null,
-            $withProperties ? self::properties($nodeType, $labels) : null,
-            $withReferences ? self::references($nodeType, $labels) : null,
+            $withProperties ? self::properties($nodeType) : null,
+            $withReferences ? self::references($nodeType) : null,
             // an object where it is empty: the serializer can't tell an empty map from an empty list
             $configuration === [] ? new \stdClass() : $configuration,
             $withAllowedChildNodeTypes ? self::allowedChildNodeTypes($nodeType, $childNodeTypeCandidates) : null,
@@ -108,8 +105,8 @@ final readonly class NodeType implements ProvidesSchema
                 name: NodeTypeName::schema(),
                 label: StringSchema::create(description: 'The label (ui.label) in the requested language, the name if it has none'),
                 icon: Nullable::wrap(StringSchema::create(
-                    description: 'The icon (ui.icon) as Font Awesome classes, legacy names like "icon-file" or "file" mapped as the Neos UI does',
-                    examples: ['fas fa-file'],
+                    description: 'The icon (ui.icon) as configured, e.g. a Font Awesome class or a legacy name like "file"',
+                    examples: ['fas fa-file', 'file'],
                 )),
                 isAbstract: BooleanSchema::create(description: 'Whether the node type only serves as a super type, nodes can\'t have it'),
                 isFinal: BooleanSchema::create(description: 'Whether no other node type may inherit from it'),
@@ -137,7 +134,7 @@ final readonly class NodeType implements ProvidesSchema
         );
     }
 
-    private static function properties(Core\NodeType\NodeType $nodeType, Labels $labels): NodeTypePropertyList
+    private static function properties(Core\NodeType\NodeType $nodeType): NodeTypePropertyList
     {
         $properties = [];
         foreach ($nodeType->getProperties() as $name => $configuration) {
@@ -145,16 +142,16 @@ final readonly class NodeType implements ProvidesSchema
             if (str_starts_with((string)$name, '_')) {
                 continue;
             }
-            $properties[] = NodeTypeProperty::from((string)$name, is_array($configuration) ? $configuration : [], $labels);
+            $properties[] = NodeTypeProperty::from((string)$name, is_array($configuration) ? $configuration : []);
         }
         return new NodeTypePropertyList(...$properties);
     }
 
-    private static function references(Core\NodeType\NodeType $nodeType, Labels $labels): NodeTypeReferenceList
+    private static function references(Core\NodeType\NodeType $nodeType): NodeTypeReferenceList
     {
         $references = [];
         foreach ($nodeType->getReferences() as $name => $configuration) {
-            $references[] = NodeTypeReference::from((string)$name, is_array($configuration) ? $configuration : [], $labels);
+            $references[] = NodeTypeReference::from((string)$name, is_array($configuration) ? $configuration : []);
         }
         return new NodeTypeReferenceList(...$references);
     }
@@ -179,7 +176,7 @@ final readonly class NodeType implements ProvidesSchema
      */
     private static function allowedChildNodeTypes(Core\NodeType\NodeType $nodeType, array $candidates): NodeTypeNameList
     {
-        return NodeTypeNameList::from(...array_filter(
+        return NodeTypeNameList::from(array_filter(
             $candidates,
             static fn (Core\NodeType\NodeType $candidate) => $nodeType->allowsChildNodeType($candidate),
         ));
@@ -199,13 +196,13 @@ final readonly class NodeType implements ProvidesSchema
      * @param array<mixed> $configuration
      * @return array<mixed>
      */
-    private static function translateLabels(array $configuration, Labels $labels): array
+    private static function translateLabels(array $configuration): array
     {
         foreach ($configuration as $key => $value) {
             if (is_array($value)) {
-                $configuration[$key] = self::translateLabels($value, $labels);
+                $configuration[$key] = self::translateLabels($value);
             } elseif (is_string($value) && in_array($key, self::LABEL_KEYS, true)) {
-                $configuration[$key] = $labels->label($value) ?? $value;
+                $configuration[$key] = Label::translate($value) ?? $value;
             }
         }
         return $configuration;

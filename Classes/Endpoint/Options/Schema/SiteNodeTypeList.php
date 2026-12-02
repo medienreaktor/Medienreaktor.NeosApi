@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Options\Schema;
 
+use Neos\ContentRepository\Core\NodeType\NodeType;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
@@ -23,6 +24,18 @@ final readonly class SiteNodeTypeList implements ProvidesSchema, \IteratorAggreg
     public function __construct(SiteNodeType ...$nodeTypes)
     {
         $this->nodeTypes = array_values($nodeTypes);
+    }
+
+    /**
+     * @param iterable<NodeType> $nodeTypes
+     */
+    public static function from(iterable $nodeTypes): self
+    {
+        $siteNodeTypes = [];
+        foreach ($nodeTypes as $nodeType) {
+            $siteNodeTypes[] = SiteNodeType::from($nodeType);
+        }
+        return new self(...$siteNodeTypes);
     }
 
     public static function schema(): Schema

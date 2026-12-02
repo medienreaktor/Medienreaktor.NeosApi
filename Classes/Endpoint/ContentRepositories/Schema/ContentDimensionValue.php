@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\ContentRepositories\Schema;
 
-use Neos\Api\Infrastructure\I18n\Labels;
+use Neos\Api\Infrastructure\I18n\Label;
 use Neos\ContentRepository\Core\Dimension;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
@@ -29,11 +29,11 @@ final readonly class ContentDimensionValue implements ProvidesSchema
     ) {
     }
 
-    public static function from(Dimension\ContentDimensionValue $value, Dimension\ContentDimension $dimension, Labels $labels): self
+    public static function from(Dimension\ContentDimensionValue $value, Dimension\ContentDimension $dimension): self
     {
         return new self(
             $value->value,
-            $labels->label($value->getConfigurationValue('label')),
+            Label::translate($value->getConfigurationValue('label')),
             $dimension->getGeneralization($value)?->value,
             $value->specializationDepth->value,
         );

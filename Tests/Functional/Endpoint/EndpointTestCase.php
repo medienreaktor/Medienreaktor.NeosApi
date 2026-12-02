@@ -37,10 +37,12 @@ abstract class EndpointTestCase extends FunctionalTestCase
 
     /**
      * A confidential client with the client credentials grant and all scopes of the API, acting as the account; persist it before requesting tokens
+     *
+     * The secret is hashed with bcrypt's lowest cost: every token() verifies it, the default cost costs ~50 ms each time
      */
     protected function addMachineClient(string $clientIdentifier, string $accountIdentifier): void
     {
-        $this->objectManager->get(OAuthClientRepository::class)->add(new OAuthClient($clientIdentifier, $clientIdentifier, password_hash(self::SECRET, PASSWORD_DEFAULT), [], [OAuthClient::GRANT_CLIENT_CREDENTIALS], array_keys($this->objectManager->get(PrivilegeScopes::class)->scopes()), false, $accountIdentifier));
+        $this->objectManager->get(OAuthClientRepository::class)->add(new OAuthClient($clientIdentifier, $clientIdentifier, password_hash(self::SECRET, PASSWORD_BCRYPT, ['cost' => 4]), [], [OAuthClient::GRANT_CLIENT_CREDENTIALS], array_keys($this->objectManager->get(PrivilegeScopes::class)->scopes()), false, $accountIdentifier));
     }
 
     protected function token(string $clientIdentifier, ?string $scope): string

@@ -5,16 +5,13 @@ declare(strict_types=1);
 namespace Neos\Api\Infrastructure\Eel;
 
 use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
-use Neos\Api\Infrastructure\ContentRepository\NodeTypeUi;
-use Neos\Api\Infrastructure\I18n\LabelTranslator;
-use Neos\Api\Shared\Schema\AcceptLanguage;
+use Neos\Api\Infrastructure\I18n\Label;
 use Neos\ContentRepository\Core\NodeType\NodeType;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindChildNodesFilter;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Node;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\Eel\ProtectedContextAwareInterface;
 use Neos\Flow\Annotations as Flow;
-use Neos\Flow\Mvc\ActionRequest;
 use Neos\Neos\Domain\SubtreeTagging\NeosSubtreeTag;
 
 /**
@@ -30,12 +27,6 @@ final class NodeHelper implements ProtectedContextAwareInterface
 
     #[Flow\Inject]
     protected NodeSerializer $nodeSerializer;
-
-    #[Flow\Inject]
-    protected NodeTypeUi $nodeTypeUi;
-
-    #[Flow\Inject]
-    protected LabelTranslator $labelTranslator;
 
     /**
      * The child nodes of the node types in their order, unlike FlowQuery's children() with several filters, which
@@ -133,29 +124,26 @@ final class NodeHelper implements ProtectedContextAwareInterface
     }
 
     /**
-     * The node type's ui.icon as Font Awesome classes, legacy names ("file", "icon-file") mapped as in the Neos UI and
-     * the node types endpoint
+     * The node type's ui.icon as configured, as in the node types endpoint
      */
     public function nodeTypeIcon(Node $node): ?string
     {
         $nodeType = $this->nodeType($node);
-        return $nodeType !== null ? $this->nodeTypeUi->icon($nodeType) : null;
+        $icon = $nodeType?->getConfiguration('ui.icon');
+        return is_string($icon) && $icon !== '' ? $icon : null;
     }
 
     /**
      * The node type's ui.label, translated to the Accept-Language of the request as all labels of the API, its name
      * if it has none as in the node types endpoint. Null if the node type doesn't exist anymore
-     *
-     * @param ActionRequest $request the Fusion global request
      */
-    public function nodeTypeLabel(Node $node, ActionRequest $request): ?string
+    public function nodeTypeLabel(Node $node): ?string
     {
         $nodeType = $this->nodeType($node);
         if ($nodeType === null) {
             return null;
         }
-        $acceptLanguage = $request->getHttpRequest()->getHeaderLine('Accept-Language');
-        return $this->nodeTypeUi->label($nodeType, $this->labelTranslator->forAcceptLanguage($acceptLanguage !== '' ? AcceptLanguage::fromString($acceptLanguage) : null));
+        return Label::translate($nodeType->getLabel()) ?? $nodeType->name->value;
     }
 
     public function allowsCallOfMethod($methodName): bool

@@ -37,7 +37,7 @@ final readonly class Caches
         foreach ($this->configurations() as $identifier => $configuration) {
             $caches[] = Schema\Cache::from($identifier, $configuration);
         }
-        return Schema\CacheListing::of(new Schema\CacheList(...$caches));
+        return Schema\CacheListing::from(new Schema\CacheList(...$caches));
     }
 
     #[Operation(
@@ -70,7 +70,7 @@ final readonly class Caches
     {
         $configuration = $this->configurations()[$cacheId->value] ?? null;
         if ($configuration === null) {
-            return NotFound::cache($cacheId->value);
+            return NotFound::because(sprintf('There is no cache with the ID %s', $cacheId->value));
         }
         if ((bool)$configuration['persistent']) {
             return UnprocessableContent::because(sprintf('The cache %s is persistent, it isn\'t flushed', $cacheId->value));

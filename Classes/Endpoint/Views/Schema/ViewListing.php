@@ -20,7 +20,7 @@ final readonly class ViewListing implements ProvidesSchema
     ) {
     }
 
-    public static function of(ViewList $data): self
+    public static function from(ViewList $data): self
     {
         return new self($data, new ListingMeta(count($data->views)));
     }

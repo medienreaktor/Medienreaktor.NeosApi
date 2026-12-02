@@ -172,10 +172,12 @@ final class IncludedNodes
      */
     private function ancestors(ContentGraph\Node $node): NodeList
     {
-        $ancestors = $this->contentRepositoryRegistry->subgraphForNode($node)->findAncestorNodes($node->aggregateId, FindAncestorNodesFilter::create());
-        return new NodeList(...array_map(
-            fn (ContentGraph\Node $ancestor) => Node::from($ancestor, $this->nodeSerializer, false),
-            array_values(array_filter(iterator_to_array($ancestors, false), static fn (ContentGraph\Node $ancestor) => !$ancestor->classification->isRoot())),
-        ));
+        $ancestors = [];
+        foreach ($this->contentRepositoryRegistry->subgraphForNode($node)->findAncestorNodes($node->aggregateId, FindAncestorNodesFilter::create()) as $ancestor) {
+            if (!$ancestor->classification->isRoot()) {
+                $ancestors[] = Node::from($ancestor, $this->nodeSerializer, false);
+            }
+        }
+        return new NodeList(...$ancestors);
     }
 }

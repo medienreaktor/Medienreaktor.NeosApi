@@ -21,7 +21,7 @@ final readonly class WorkspaceListing implements ProvidesSchema
     ) {
     }
 
-    public static function of(WorkspaceList $data): self
+    public static function from(WorkspaceList $data): self
     {
         return new self($data, new ListingMeta(count($data->workspaces)));
     }

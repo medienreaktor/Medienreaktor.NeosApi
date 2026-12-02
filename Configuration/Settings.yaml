@@ -159,3 +159,7 @@ Neos:
         "Neos.Api:cacheHeaders":
           position: "before Neos.Api:oauthChallenge"
           middleware: 'Neos\Api\Infrastructure\Http\ApiCacheHeadersMiddleware'
+        # around cacheHeaders, so Vary lists Authorization before Accept-Language
+        "Neos.Api:language":
+          position: "before Neos.Api:cacheHeaders"
+          middleware: 'Neos\Api\Infrastructure\Http\ApiLanguageMiddleware'

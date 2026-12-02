@@ -20,7 +20,7 @@ final readonly class SiteListing implements ProvidesSchema
     ) {
     }
 
-    public static function of(SiteList $data): self
+    public static function from(SiteList $data): self
     {
         return new self($data, new ListingMeta(count($data->sites)));
     }

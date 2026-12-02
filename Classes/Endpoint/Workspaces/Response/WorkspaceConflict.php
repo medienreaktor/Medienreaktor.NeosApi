@@ -36,7 +36,7 @@ final readonly class WorkspaceConflict implements ApiResponse
      * events leave them out
      *
      */
-    public static function of(WorkspaceRebaseFailed|PartialWorkspaceRebaseFailed $exception, ReadableWorkspace $workspace, string $detail): self
+    public static function from(WorkspaceRebaseFailed|PartialWorkspaceRebaseFailed $exception, ReadableWorkspace $workspace, string $detail): self
     {
         $locator = new ChangeLocator($workspace);
         $changes = [];
