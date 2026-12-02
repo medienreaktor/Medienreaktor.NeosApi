@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\DataSources;
 
 use Neos\Api\Endpoint\ContentRepositories;
-use Neos\Api\Endpoint\DataSources\Response\DataSourceFailedResponse;
-use Neos\Api\Endpoint\DataSources\Response\DataSourceResultResponse;
+use Neos\Api\Endpoint\DataSources\Response\DataSourceResponse;
+use Neos\Api\Endpoint\DataSources\Response\DataSourcesListingResponse;
 use Neos\Api\Endpoint\Nodes;
 use Neos\Api\Endpoint\Nodes\Domain\SubgraphResolver;
 use Neos\Api\Endpoint\Workspaces;
@@ -15,6 +15,7 @@ use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\Arguments;
 use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\Api\Shared\Response\NotFoundResponse;
+use Neos\Api\Shared\Response\ServerErrorResponse;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Node;
 use Neos\Flow\ObjectManagement\ObjectManagerInterface;
 use Neos\Neos\Service\Controller\DataSourceController;
@@ -49,9 +50,9 @@ final readonly class DataSources
             ApiAuthContextProvider::SCOPES => [ApiScopes::DATASOURCES_READ],
         ],
     )]
-    public function list(): Schema\DataSourceListing
+    public function list(): DataSourcesListingResponse
     {
-        return Schema\DataSourceListing::from(Schema\DataSourceList::from(array_map('strval', array_keys(DataSourceController::getDataSources($this->objectManager)))));
+        return DataSourcesListingResponse::from(Schema\DataSourceList::from(array_map('strval', array_keys(DataSourceController::getDataSources($this->objectManager)))));
     }
 
     #[Operation(
@@ -77,7 +78,7 @@ final readonly class DataSources
         ?Workspaces\Schema\WorkspaceName $workspaceName = null,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON. If omitted, the default one of the content repository\'s default site, as for getNode. Only with nodeAggregateId')]
         ?Nodes\Schema\DimensionSpacePoint $dimensionSpacePoint = null,
-    ): DataSourceResultResponse|NotFoundResponse|BadRequestResponse|DataSourceFailedResponse {
+    ): DataSourceResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $className = DataSourceController::getDataSources($this->objectManager)[$dataSourceId->value] ?? null;
         if ($className === null) {
             return NotFoundResponse::because(sprintf('There is no data source %s', $dataSourceId->value));
@@ -97,10 +98,10 @@ final readonly class DataSources
         /** @var DataSourceInterface $dataSource */
         $dataSource = $this->objectManager->get($className);
         try {
-            return DataSourceResultResponse::from($dataSource->getData($node, Arguments::values($request)));
+            return DataSourceResponse::from($dataSource->getData($node, Arguments::values($request)));
         } catch (\Throwable $throwable) {
             $this->logger->error(sprintf('The data source %s failed: %s', $dataSourceId->value, $throwable->getMessage()), ['exception' => $throwable]);
-            return DataSourceFailedResponse::because(sprintf('The data source %s failed', $dataSourceId->value));
+            return ServerErrorResponse::because(sprintf('The data source %s failed', $dataSourceId->value));
         }
     }
 
