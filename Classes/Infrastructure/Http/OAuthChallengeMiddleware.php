@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Neos\Api\Infrastructure\Http;
 
 use GuzzleHttp\Psr7\Response;
-use Neos\Api\Security\InsufficientScope;
-use Neos\Api\Security\MissingPrivileges;
+use Neos\Api\Security\Exception\InsufficientScopeException;
+use Neos\Api\Security\Exception\MissingPrivilegesException;
 use Neos\OAuth\Security\IssuerNotConfigured;
 use Neos\OAuth\Security\ProtectedResources;
 use Neos\OpenApi\Problem\ProblemDocument;
@@ -41,9 +41,9 @@ final class OAuthChallengeMiddleware implements MiddlewareInterface
     {
         try {
             $response = $handler->handle($request);
-        } catch (InsufficientScope $exception) {
+        } catch (InsufficientScopeException $exception) {
             return self::forbidden('Insufficient scope', sprintf('The access token must grant the scope(s): %s', implode(' ', $exception->requiredScopes)));
-        } catch (MissingPrivileges $exception) {
+        } catch (MissingPrivilegesException $exception) {
             return self::forbidden('Access denied', sprintf('The account of the access token must hold the privilege(s): %s', implode(', ', $exception->privilegeTargets)));
         }
         // neos/openapi answers unauthenticated requests with a bare "Bearer" challenge

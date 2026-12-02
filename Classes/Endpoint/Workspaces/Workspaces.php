@@ -76,6 +76,7 @@ use Neos\OpenApi\Attributes\AuthContext;
 use Neos\OpenApi\Attributes\Operation;
 use Neos\OpenApi\Attributes\Parameter;
 use Neos\OpenApi\Attributes\RequestBody;
+use Neos\Party\Domain\Service\PartyService;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
@@ -112,6 +113,7 @@ final readonly class Workspaces
         private ContentSubgraphs $contentSubgraphs,
         private NodeSerializer $nodeSerializer,
         private SoftRemovalGarbageCollector $softRemovalGarbageCollector,
+        private PartyService $partyService,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.maxRead')]
         ?int $maxEventsRead = null,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.diffLookback')]
@@ -220,8 +222,8 @@ final readonly class Workspaces
             return UnprocessableContent::because('A shared workspace needs a title');
         }
         // the creator of a shared workspace manages it, a personal one is the owner's: both need a Neos user
-        $user = $caller->user;
-        if ($user === null) {
+        $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
+        if (!$user instanceof Model\User) {
             return UnprocessableContent::because('The account has no Neos user to create the workspace for');
         }
         // in the body, not the path: a base the account may not read is unprocessable, as an unknown one
@@ -931,8 +933,8 @@ final readonly class Workspaces
 
     private function isCallersUser(Model\WorkspaceRoleSubject $subject, ApiCaller $caller): bool
     {
-        $user = $caller->user;
-        return $user !== null && $subject->equals(Model\WorkspaceRoleSubject::createForUser($user->getId()));
+        $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
+        return $user instanceof Model\User && $subject->equals(Model\WorkspaceRoleSubject::createForUser($user->getId()));
     }
 
     #[Operation(

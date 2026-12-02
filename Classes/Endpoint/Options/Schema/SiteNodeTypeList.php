@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Endpoint\Sites\Schema;
+namespace Neos\Api\Endpoint\Options\Schema;
 
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;

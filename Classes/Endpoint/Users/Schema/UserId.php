@@ -8,6 +8,7 @@ use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
 use Neos\JsonSchema\Support\StringFormat;
+use Neos\Neos\Domain\Model;
 use Neos\Schematic\Schematic;
 
 final readonly class UserId implements ProvidesSchema
@@ -15,6 +16,11 @@ final readonly class UserId implements ProvidesSchema
     private function __construct(
         public string $value,
     ) {
+    }
+
+    public static function from(Model\User $user): self
+    {
+        return self::fromString($user->getId()->value);
     }
 
     public static function fromString(string $value): self

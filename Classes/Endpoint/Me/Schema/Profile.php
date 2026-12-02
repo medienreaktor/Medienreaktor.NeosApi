@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Me\Schema;
 
 use Neos\Api\Endpoint\Users\Schema\EmailAddress;
+use Neos\Api\Endpoint\Users\Schema\UserId;
 use Neos\JsonSchema\Nullable;
 use Neos\JsonSchema\ObjectSchema;
 use Neos\JsonSchema\ProvidesSchema;
@@ -14,43 +15,32 @@ use Neos\JsonSchema\Support\ObjectProperties;
 use Neos\Neos\Domain\Model;
 
 /**
- * What the Neos user of an account may change about itself
+ * The Neos user of an account and what it may change about itself
  *
  * The schema is written out, preferences is a map, which schematic can't discover from an array
  */
 final readonly class Profile implements ProvidesSchema
 {
     /**
-     * The preference Neos keeps the interface language in, it has no constant for it (see UserPreferences). It has
-     * a field of its own, so it is no free-form preference
-     */
-    public const string INTERFACE_LANGUAGE_PREFERENCE = 'interfaceLanguage';
-
-    /**
      * @param array<string, mixed> $preferences
      */
     public function __construct(
+        public UserId $userId,
         public string $firstName,
         public string $lastName,
         public ?EmailAddress $email,
-        public string $interfaceLanguage,
         public array $preferences,
     ) {
     }
 
-    /**
-     * @param string $defaultLanguage the interface language of a user that chose none
-     */
-    public static function from(Model\User $user, string $defaultLanguage): self
+    public static function from(Model\User $user): self
     {
-        $preferences = $user->getPreferences()->getPreferences();
-        unset($preferences[self::INTERFACE_LANGUAGE_PREFERENCE]);
         return new self(
+            UserId::from($user),
             $user->getName()->getFirstName(),
             $user->getName()->getLastName(),
             EmailAddress::primaryOf($user),
-            $user->getPreferences()->getInterfaceLanguage() ?: $defaultLanguage,
-            $preferences,
+            $user->getPreferences()->getPreferences(),
         );
     }
 
@@ -58,23 +48,20 @@ final readonly class Profile implements ProvidesSchema
     {
         static $schema = null;
         return $schema ??= ObjectSchema::create(
-            description: 'What the Neos user of an account may change about itself',
+            description: 'The Neos user of an account and what it may change about itself',
             properties: ObjectProperties::create(
+                userId: UserId::schema(),
                 firstName: StringSchema::create(),
                 lastName: StringSchema::create(),
                 email: Nullable::wrap(EmailAddress::schema()),
-                interfaceLanguage: StringSchema::create(
-                    description: 'The locale of the Neos backend, one of Neos.Neos.userInterface.availableLanguages. Neos.Neos.userInterface.defaultLanguage if the user chose none',
-                    examples: ['en'],
-                ),
                 preferences: ObjectSchema::create(
-                    description: 'Free-form preferences of clients by name, e.g. studio.uiMode. Prefix the names with the client to avoid clashes',
-                    examples: [['studio.uiMode' => 'dark']],
+                    description: 'The preferences by name: Neos\' own, e.g. interfaceLanguage, the locale of the Neos backend (one of GET /options/profile, the default one if absent), and free-form ones of clients, e.g. studio.uiMode. Prefix the names of a client with it to avoid clashes',
+                    examples: [['interfaceLanguage' => 'de', 'studio.uiMode' => 'dark']],
                     additionalProperties: true,
                 ),
             ),
             additionalProperties: false,
-            required: ['firstName', 'lastName', 'email', 'interfaceLanguage', 'preferences'],
+            required: ['userId', 'firstName', 'lastName', 'email', 'preferences'],
         );
     }
 }

@@ -15,6 +15,7 @@ use Neos\ContentRepository\Core\SharedModel;
 use Neos\Flow\Annotations as Flow;
 use Neos\Neos\Domain\Model;
 use Neos\Neos\Security\Authorization\ContentRepositoryAuthorizationService;
+use Neos\Party\Domain\Service\PartyService;
 
 /**
  * The content repository and workspace of a request → the workspace as the token's account may read it, or the 404
@@ -29,6 +30,7 @@ final readonly class WorkspaceResolver
         private ContentRepositoryFinder $contentRepositoryFinder,
         private ContentRepositoryAuthorizationService $contentRepositoryAuthorizationService,
         private AccountPrivileges $accountPrivileges,
+        private PartyService $partyService,
     ) {
     }
 
@@ -64,11 +66,12 @@ final readonly class WorkspaceResolver
      */
     public function permissionsOf(SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId, SharedModel\Workspace\WorkspaceName $workspaceName, ApiCaller $caller): Model\WorkspacePermissions
     {
+        $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
         return $this->contentRepositoryAuthorizationService->getWorkspacePermissions(
             $contentRepositoryId,
             $workspaceName,
             $this->accountPrivileges->rolesOf($caller->account),
-            $caller->user?->getId(),
+            $user instanceof Model\User ? $user->getId() : null,
         );
     }
 }

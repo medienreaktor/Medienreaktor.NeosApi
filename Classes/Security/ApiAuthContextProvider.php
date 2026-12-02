@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace Neos\Api\Security;
 
+use Neos\Api\Security\Exception\InsufficientScopeException;
+use Neos\Api\Security\Exception\MissingPrivilegesException;
 use Neos\Flow\Annotations as Flow;
-use Neos\Neos\Domain\Model\User;
 use Neos\OAuth\Security\AuthorizationServerMetadata;
 use Neos\OAuth\Security\OAuthContext;
 use Neos\OpenApi\FlowAdapter\AuthContextProviderWithSchemes;
@@ -14,7 +15,6 @@ use Neos\OpenApi\Spec\OAuthFlowsObject;
 use Neos\OpenApi\Spec\SecurityRequirementObject;
 use Neos\OpenApi\Spec\SecuritySchemeObject;
 use Neos\OpenApi\Spec\SecuritySchemeOrReferenceObjectMap;
-use Neos\Party\Domain\Service\PartyService;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
@@ -35,7 +35,6 @@ final class ApiAuthContextProvider implements AuthContextProviderWithSchemes
         private readonly PrivilegeScopes $privilegeScopes,
         private readonly AuthorizationServerMetadata $authorizationServer,
         private readonly AccountPrivileges $accountPrivileges,
-        private readonly PartyService $partyService,
     ) {
     }
 
@@ -60,8 +59,8 @@ final class ApiAuthContextProvider implements AuthContextProviderWithSchemes
     }
 
     /**
-     * @throws InsufficientScope if the caller is authenticated but the token lacks the scopes
-     * @throws MissingPrivileges if the token has the scopes but its account lacks the privileges
+     * @throws InsufficientScopeException if the caller is authenticated but the token lacks the scopes
+     * @throws MissingPrivilegesException if the token has the scopes but its account lacks the privileges
      */
     public function authContextFor(ServerRequestInterface $request, SecurityRequirementObject $requirement): ?ApiCaller
     {
@@ -85,9 +84,7 @@ final class ApiAuthContextProvider implements AuthContextProviderWithSchemes
                 fn (string $privilegeTarget) => !$this->accountPrivileges->isGranted($grant->account, $privilegeTarget),
             ));
             if ($missing === []) {
-                // not UserService::getUser(), which fails for accounts without a party
-                $user = $this->partyService->getAssignedPartyOfAccount($grant->account);
-                return ApiCaller::fromGrant($grant, $user instanceof User ? $user : null);
+                return ApiCaller::fromGrant($grant);
             }
             $missingPrivileges ??= $missing;
         }
@@ -95,10 +92,10 @@ final class ApiAuthContextProvider implements AuthContextProviderWithSchemes
             return null;
         }
         if ($missingPrivileges !== null) {
-            throw new MissingPrivileges($missingPrivileges);
+            throw new MissingPrivilegesException($missingPrivileges);
         }
         if ($requiredScopes !== null) {
-            throw new InsufficientScope($requiredScopes);
+            throw new InsufficientScopeException($requiredScopes);
         }
         return null;
     }

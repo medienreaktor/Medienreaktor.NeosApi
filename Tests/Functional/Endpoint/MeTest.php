@@ -37,15 +37,6 @@ class MeTest extends EndpointTestCase
         $account = ['identifier' => 'editor', 'roles' => ['Neos.Neos:Editor']];
         self::assertSame([
             'account' => $account,
-            'user' => [
-                'id' => $this->userId,
-                'label' => 'Edith Editor',
-                'firstName' => 'Edith',
-                'lastName' => 'Editor',
-                'email' => null,
-                'active' => true,
-                'accounts' => [$account],
-            ],
             'token' => ['client' => 'editor-machine', 'scopes' => ['me.read']],
             // whatever the token's scopes, sorted
             'privileges' => [
@@ -76,14 +67,13 @@ class MeTest extends EndpointTestCase
     }
 
     #[Test]
-    public function userIsNullForAccountsWithoutUser(): void
+    public function returnsAccountsWithoutUser(): void
     {
         $response = $this->get('/api/me', $this->token('service-machine', 'me.read'));
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         $body = self::json($response);
         self::assertSame('service', $body['account']['identifier']);
-        self::assertNull($body['user']);
     }
 
     #[Test]
@@ -139,10 +129,10 @@ class MeTest extends EndpointTestCase
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame([
+            'userId' => $this->userId,
             'firstName' => 'Edith',
             'lastName' => 'Editor',
             'email' => null,
-            'interfaceLanguage' => 'en',
             'preferences' => [],
         ], self::json($response));
         self::assertStringContainsString('"preferences":{}', (string)$response->getBody());
@@ -163,17 +153,16 @@ class MeTest extends EndpointTestCase
         $response = $this->patch('/api/me/profile', $token, [
             'firstName' => 'Edda',
             'email' => 'edda@example.com',
-            'interfaceLanguage' => 'de',
-            'preferences' => ['studio.uiMode' => 'dark', 'studio.sidebar' => ['width' => 320]],
+            'preferences' => ['interfaceLanguage' => 'de', 'studio.uiMode' => 'dark', 'studio.sidebar' => ['width' => 320]],
         ]);
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         $expected = [
+            'userId' => $this->userId,
             'firstName' => 'Edda',
             'lastName' => 'Editor',
             'email' => 'edda@example.com',
-            'interfaceLanguage' => 'de',
-            'preferences' => ['studio.uiMode' => 'dark', 'studio.sidebar' => ['width' => 320]],
+            'preferences' => ['interfaceLanguage' => 'de', 'studio.uiMode' => 'dark', 'studio.sidebar' => ['width' => 320]],
         ];
         self::assertSame($expected, self::json($response));
         $this->persistenceManager->persistAll();
@@ -184,22 +173,24 @@ class MeTest extends EndpointTestCase
         $response = $this->patch('/api/me/profile', $token, ['preferences' => ['studio.uiMode' => null, 'studio.zoom' => 1.5]]);
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame(['studio.sidebar' => ['width' => 320], 'studio.zoom' => 1.5], self::json($response)['preferences']);
-        self::assertSame('de', self::json($response)['interfaceLanguage']);
+        self::assertSame(['interfaceLanguage' => 'de', 'studio.sidebar' => ['width' => 320], 'studio.zoom' => 1.5], self::json($response)['preferences']);
     }
 
     #[Test]
-    public function nullResetsTheInterfaceLanguage(): void
+    public function theInterfaceLanguageIsAPreferenceOfNeos(): void
     {
         $token = $this->token('editor-machine', 'me.update');
-        self::assertSame('de', self::json($this->patch('/api/me/profile', $token, ['interfaceLanguage' => 'de']))['interfaceLanguage']);
+        $response = $this->patch('/api/me/profile', $token, ['preferences' => ['interfaceLanguage' => 'de']]);
+        self::assertSame(['interfaceLanguage' => 'de'], self::json($response)['preferences']);
+        $this->persistenceManager->persistAll();
+        $this->persistenceManager->clearState();
+        self::assertSame('de', $this->objectManager->get(UserService::class)->getUser('editor')?->getPreferences()->getInterfaceLanguage());
 
-        // left out, it stays
-        self::assertSame('de', self::json($this->patch('/api/me/profile', $token, ['firstName' => 'Edda']))['interfaceLanguage']);
-
-        $response = $this->patch('/api/me/profile', $token, ['interfaceLanguage' => null]);
+        // null removes it: Neos uses its default language
+        $response = $this->patch('/api/me/profile', $token, ['preferences' => ['interfaceLanguage' => null]]);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('en', self::json($response)['interfaceLanguage']);
+        self::assertSame([], self::json($response)['preferences']);
+        $this->persistenceManager->persistAll();
         $this->persistenceManager->clearState();
         $user = $this->objectManager->get(UserService::class)->getUser('editor');
         self::assertNotNull($user);
@@ -210,15 +201,11 @@ class MeTest extends EndpointTestCase
     public function rejectsInvalidProfileChanges(): void
     {
         $token = $this->token('editor-machine', 'me.update');
-        foreach ([['email' => 'not-an-email'], ['firstName' => ''], ['firstName' => 42], ['lastName' => str_repeat('a', 101)], ['preferences' => ['a', 'b']], ['label' => 'Edith']] as $body) {
+        // interfaceLanguage is a preference, not a field
+        foreach ([['email' => 'not-an-email'], ['firstName' => ''], ['firstName' => 42], ['lastName' => str_repeat('a', 101)], ['preferences' => ['a', 'b']], ['label' => 'Edith'], ['interfaceLanguage' => 'de']] as $body) {
             $response = $this->patch('/api/me/profile', $token, $body);
 
             self::assertSame(400, $response->getStatusCode(), json_encode($body) . ': ' . $response->getBody());
-        }
-        foreach ([['interfaceLanguage' => 'xx'], ['preferences' => ['interfaceLanguage' => 'de']]] as $body) {
-            $response = $this->patch('/api/me/profile', $token, $body);
-
-            self::assertSame(422, $response->getStatusCode(), json_encode($body) . ': ' . $response->getBody());
         }
     }
 

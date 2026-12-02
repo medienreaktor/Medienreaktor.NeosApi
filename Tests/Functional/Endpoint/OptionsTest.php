@@ -9,6 +9,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Neos\ContentRepository\Core\Service\ContentRepositoryMaintainerFactory;
 use Neos\ContentRepository\Core\SharedModel\ContentRepository\ContentRepositoryId;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
+use Neos\Flow\Configuration\ConfigurationManager;
 use Neos\Neos\Domain\Service\UserService;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -88,6 +89,33 @@ class OptionsTest extends EndpointTestCase
     }
 
     #[Test]
+    public function listsTheInterfaceLanguages(): void
+    {
+        $response = $this->get('/api/options/profile', $this->token('editor-machine', 'me.update'));
+
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        $options = self::json($response);
+        self::assertSame('en', $options['defaultInterfaceLanguage']);
+        $locales = array_column($options['interfaceLanguages'], 'locale');
+        self::assertSame(array_keys($this->objectManager->get(ConfigurationManager::class)->getConfiguration(ConfigurationManager::CONFIGURATION_TYPE_SETTINGS, 'Neos.Neos.userInterface.availableLanguages')), $locales);
+        self::assertContains(['locale' => 'de', 'label' => 'Deutsch – German'], $options['interfaceLanguages']);
+
+        // the languages a client gets here are the ones a profile takes
+        $token = $this->token('editor-machine', 'me.update');
+        $response = $this->patch('/api/me/profile', $token, ['preferences' => ['interfaceLanguage' => end($locales)]]);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+    }
+
+    #[Test]
+    public function profileOptionsRequireTheScopeOfTheChange(): void
+    {
+        $response = $this->get('/api/options/profile', $this->token('editor-machine', 'me.read'));
+        self::assertSame(403, $response->getStatusCode(), (string)$response->getBody());
+        self::assertStringContainsString('me.update', self::json($response)['detail']);
+        self::assertSame(401, $this->get('/api/options/profile', null)->getStatusCode());
+    }
+
+    #[Test]
     public function requireTheScopeAndPrivilegeOfTheCreate(): void
     {
         foreach (
@@ -115,6 +143,8 @@ class OptionsTest extends EndpointTestCase
 
         self::assertSame('getSiteCreationOptions', $document['paths']['/options/sites']['get']['operationId']);
         self::assertSame('getUserOptions', $document['paths']['/options/users']['get']['operationId']);
+        self::assertSame('getProfileOptions', $document['paths']['/options/profile']['get']['operationId']);
+        self::assertSame([['oauth2' => ['me.update']]], $document['paths']['/options/profile']['get']['security']);
         self::assertSame([['oauth2' => ['sites.create']]], $document['paths']['/options/sites']['get']['security']);
         self::assertSame([['oauth2' => ['users.create']]], $document['paths']['/options/users']['get']['security']);
         self::assertSame(['Options'], $document['paths']['/options/users']['get']['tags']);

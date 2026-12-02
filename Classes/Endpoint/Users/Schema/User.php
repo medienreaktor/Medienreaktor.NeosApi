@@ -32,7 +32,7 @@ final readonly class User implements ProvidesSchema
     public static function from(Model\User $user): self
     {
         return new self(
-            UserId::fromString($user->getId()->value),
+            UserId::from($user),
             $user->getLabel(),
             $user->getName()->getFirstName(),
             $user->getName()->getLastName(),

@@ -121,8 +121,8 @@ final readonly class Users
     )]
     public function get(Schema\UserId $userId): Schema\User|NotFound
     {
-        $user = $this->findUser($userId);
-        return $user !== null ? Schema\User::from($user) : self::notFound($userId);
+        $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
+        return $user instanceof Model\User ? Schema\User::from($user) : NotFound::because(sprintf('There is no user with the ID %s', $userId->value));
     }
 
     #[Operation(
@@ -140,14 +140,14 @@ final readonly class Users
         Schema\UserId $userId,
         #[RequestBody(description: 'The properties to change')] UserUpdate $patch,
     ): Schema\User|NotFound|Forbidden|UnprocessableContent {
-        $user = $this->findUser($userId);
-        if ($user === null) {
-            return self::notFound($userId);
+        $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
+        if (!$user instanceof Model\User) {
+            return NotFound::because(sprintf('There is no user with the ID %s', $userId->value));
         }
         if (!$this->accountPrivileges->mayManage($caller->account, $user)) {
-            return self::mayNotManage();
+            return Forbidden::because('You can only manage users whose roles you have yourself');
         }
-        $isCaller = $caller->isUser($user);
+        $isCaller = in_array($caller->account, Schema\User::accountsOf($user), true);
         $roleIdentifiers = $patch->roleIdentifiers();
         if ($roleIdentifiers !== null) {
             if ($roleIdentifiers === []) {
@@ -201,12 +201,12 @@ final readonly class Users
         Schema\UserId $userId,
         #[RequestBody(description: 'The new password')] UserPasswordSet $password,
     ): NotFound|Forbidden|null {
-        $user = $this->findUser($userId);
-        if ($user === null) {
-            return self::notFound($userId);
+        $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
+        if (!$user instanceof Model\User) {
+            return NotFound::because(sprintf('There is no user with the ID %s', $userId->value));
         }
         if (!$this->accountPrivileges->mayManage($caller->account, $user)) {
-            return self::mayNotManage();
+            return Forbidden::because('You can only manage users whose roles you have yourself');
         }
         // Neos.OAuth revokes the tokens of the user's accounts, but the one of this request
         $this->userService->setUserPassword($user, $password->newPassword->value);
@@ -225,15 +225,15 @@ final readonly class Users
     )]
     public function delete(#[AuthContext] ApiCaller $caller, Schema\UserId $userId): NotFound|Forbidden|Conflict|null
     {
-        $user = $this->findUser($userId);
-        if ($user === null) {
-            return self::notFound($userId);
+        $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
+        if (!$user instanceof Model\User) {
+            return NotFound::because(sprintf('There is no user with the ID %s', $userId->value));
         }
-        if ($caller->isUser($user)) {
+        if (in_array($caller->account, Schema\User::accountsOf($user), true)) {
             return Conflict::because('You can\'t delete your own user');
         }
         if (!$this->accountPrivileges->mayManage($caller->account, $user)) {
-            return self::mayNotManage();
+            return Forbidden::because('You can only manage users whose roles you have yourself');
         }
         $this->userService->deleteUser($user);
         return null;
@@ -257,23 +257,5 @@ final readonly class Users
             return Forbidden::because(sprintf('You can only give users roles you have yourself, not %s', implode(', ', $notAssignable)));
         }
         return null;
-    }
-
-    private function findUser(Schema\UserId $userId): ?Model\User
-    {
-        // the format check of a UUID ignores the case, Neos' user IDs are lowercase
-        // the party repository finds any party, not only Neos users
-        $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
-        return $user instanceof Model\User ? $user : null;
-    }
-
-    private static function notFound(Schema\UserId $userId): NotFound
-    {
-        return NotFound::because(sprintf('There is no user with the ID %s', $userId->value));
-    }
-
-    private static function mayNotManage(): Forbidden
-    {
-        return Forbidden::because('You can only manage users whose roles you have yourself');
     }
 }

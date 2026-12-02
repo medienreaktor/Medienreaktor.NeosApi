@@ -2,8 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Endpoint\Users\Schema;
+namespace Neos\Api\Endpoint\Options\Schema;
 
+use Neos\Api\Endpoint\Users\Schema\RoleIdentifier;
 use Neos\Api\Shared\Schema\PackageKey;
 use Neos\Flow\Security\Policy\Role;
 use Neos\JsonSchema\ProvidesSchema;

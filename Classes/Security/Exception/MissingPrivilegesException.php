@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Security;
+namespace Neos\Api\Security\Exception;
 
 use Neos\Flow\Annotations as Flow;
 
@@ -12,7 +12,7 @@ use Neos\Flow\Annotations as Flow;
  * neos/openapi can only answer 401 on its own, the OAuthChallengeMiddleware turns this into a 403
  */
 #[Flow\Proxy(false)]
-final class MissingPrivileges extends \RuntimeException
+final class MissingPrivilegesException extends \RuntimeException
 {
     /**
      * @param list<string> $privilegeTargets the missing ones of the (first) alternative whose scopes the token grants

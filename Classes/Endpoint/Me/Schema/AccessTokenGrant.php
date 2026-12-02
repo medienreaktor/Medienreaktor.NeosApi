@@ -10,7 +10,8 @@ use Neos\JsonSchema\Schema;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
 /**
- * What the access token of a request grants on top of its account's roles
+ * What the access token of a request is limited to: its client and the scopes it was issued with. A scope only
+ * counts if the account's roles grant its privilege too
  */
 final readonly class AccessTokenGrant implements ProvidesSchema
 {

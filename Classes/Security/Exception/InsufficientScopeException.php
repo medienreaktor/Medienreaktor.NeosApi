@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Security;
+namespace Neos\Api\Security\Exception;
 
 use Neos\Flow\Annotations as Flow;
 
@@ -12,7 +12,7 @@ use Neos\Flow\Annotations as Flow;
  * neos/openapi can only answer 401 on its own, the OAuthChallengeMiddleware turns this into a 403
  */
 #[Flow\Proxy(false)]
-final class InsufficientScope extends \RuntimeException
+final class InsufficientScopeException extends \RuntimeException
 {
     /**
      * @param list<string> $requiredScopes the scopes of the (first) alternative the caller could satisfy
