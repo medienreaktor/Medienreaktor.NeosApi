@@ -25,6 +25,14 @@ final readonly class SiteList implements ProvidesSchema, \IteratorAggregate
         $this->sites = array_values($sites);
     }
 
+    /**
+     * @param iterable<Site> $sites
+     */
+    public static function from(iterable $sites): self
+    {
+        return new self(...$sites);
+    }
+
     public static function schema(): Schema
     {
         static $schema = null;

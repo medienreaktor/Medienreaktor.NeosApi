@@ -478,7 +478,7 @@ class SitesTest extends ContentRepositoryTestCase
         self::assertSame([['oauth2' => ['sites.read']]], $document['paths']['/sites']['get']['security']);
         self::assertSame([['oauth2' => ['sites.update']]], $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['delete']['security']);
         self::assertSame([['oauth2' => ['sites.delete']]], $document['paths']['/sites/{siteNodeName}']['delete']['security']);
-        self::assertEqualsCanonicalizing([201, 400, 401, 409, 422], array_keys($document['paths']['/sites']['post']['responses']));
+        self::assertEqualsCanonicalizing([201, 400, 401, 409, 422, 500], array_keys($document['paths']['/sites']['post']['responses']));
         self::assertArrayHasKey('Location', $document['paths']['/sites']['post']['responses'][201]['headers']);
         self::assertSame('boolean', $document['components']['schemas']['Site']['properties']['online']['type']);
         self::assertArrayHasKey('SiteUpdate', $document['components']['schemas']);

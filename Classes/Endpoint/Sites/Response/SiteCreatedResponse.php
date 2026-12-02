@@ -6,6 +6,9 @@ namespace Neos\Api\Endpoint\Sites\Response;
 
 use Neos\Api\Endpoint\Sites\Schema\Site;
 use Neos\Api\Shared\Response\CreatedTrait;
+use Neos\ContentRepository\Core\Projection\ContentGraph\Node;
+use Neos\Flow\Persistence\PersistenceManagerInterface;
+use Neos\Neos\Domain\Model;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
@@ -16,9 +19,14 @@ final readonly class SiteCreatedResponse implements ApiResponseWithHeaders
 {
     use CreatedTrait;
 
-    public function __construct(
+    private function __construct(
         private Site $site,
     ) {
+    }
+
+    public static function from(Model\Site $site, ?Node $siteNode, PersistenceManagerInterface $persistenceManager): self
+    {
+        return new self(Site::from($site, $siteNode, $persistenceManager));
     }
 
     public static function description(): string
