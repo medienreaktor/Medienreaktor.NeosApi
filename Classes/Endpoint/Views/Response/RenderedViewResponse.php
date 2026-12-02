@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Views\Response;
 
 use Neos\Api\Endpoint\Views\Schema\ViewData;
+use Neos\Api\Shared\Response\SuccessfulTrait;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponse;
-use Neos\OpenApi\Support\HttpStatusCode;
-use Neos\OpenApi\Support\MediaTypeRange;
 
 /**
  * A 200 with the data of a view
@@ -18,17 +17,14 @@ use Neos\OpenApi\Support\MediaTypeRange;
  */
 final readonly class RenderedViewResponse implements ApiResponse
 {
+    use SuccessfulTrait;
+
     /**
      * @param array<string, mixed>|\stdClass $data an empty object as \stdClass, so it is encoded as {}
      */
     public function __construct(
         private array|\stdClass $data,
     ) {
-    }
-
-    public static function statusCode(): HttpStatusCode
-    {
-        return HttpStatusCode::fromInteger(200);
     }
 
     public static function description(): string
@@ -39,11 +35,6 @@ final readonly class RenderedViewResponse implements ApiResponse
     public static function bodyType(): TypeReference
     {
         return TypeReference::of(ViewData::class);
-    }
-
-    public static function contentType(): MediaTypeRange
-    {
-        return MediaTypeRange::fromString('application/json');
     }
 
     /**
