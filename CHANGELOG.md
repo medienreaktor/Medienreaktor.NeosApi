@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The Composer package leaves out the tests, the configuration only they read, the
+  CI and the tool configuration.
+
 ## [2.0.7] - 2026-11-26
 
 ### Fixed
