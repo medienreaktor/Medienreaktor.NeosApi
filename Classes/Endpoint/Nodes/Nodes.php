@@ -4,18 +4,17 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Nodes;
 
-use Doctrine\DBAL\Connection;
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\Nodes\Domain\NodeMoveCommand;
-use Neos\Api\Endpoint\Nodes\Domain\NodeQuery;
 use Neos\Api\Endpoint\Nodes\Domain\NodeRestoration;
 use Neos\Api\Endpoint\Nodes\Domain\NodeVariation;
 use Neos\Api\Endpoint\Nodes\Domain\SubgraphResolver;
-use Neos\Api\Endpoint\Nodes\Parameter\HierarchyFilter;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
+use Neos\Api\Endpoint\Nodes\Parameter\NodeIncludePaths;
+use Neos\Api\Endpoint\Nodes\Parameter\NodeSort;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeTypeCriteria;
 use Neos\Api\Endpoint\Nodes\Parameter\PropertyCriteria;
-use Neos\Api\Endpoint\Nodes\Parameter\ReferenceFilter;
+use Neos\Api\Endpoint\Nodes\Parameter\ReferenceName;
 use Neos\Api\Endpoint\Nodes\Parameter\SearchTerm;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeCopy;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeCreate;
@@ -30,11 +29,9 @@ use Neos\Api\Endpoint\Workspaces;
 use Neos\Api\Endpoint\Workspaces\Domain\ReadableWorkspace;
 use Neos\Api\Endpoint\Workspaces\Domain\WorkspaceResolver;
 use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
-use Neos\Api\Infrastructure\ContentRepository\FlatDescendantNodesFactory;
 use Neos\Api\Infrastructure\ContentRepository\InvalidPropertyValue;
 use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
 use Neos\Api\Infrastructure\ContentRepository\PropertyValues;
-use Neos\Api\Infrastructure\ContentRepository\SiteFinder;
 use Neos\Api\Infrastructure\ContentRepository\UriPathSegments;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiCaller;
@@ -51,6 +48,8 @@ use Neos\Api\Shared\Response\UnprocessableContent;
 use Neos\Api\Shared\Schema\ListingLinks;
 use Neos\Api\Shared\Schema\ListingMeta;
 use Neos\ContentRepository\Core\CommandHandler\CommandInterface;
+use Neos\ContentRepository\Core\DimensionSpace\DimensionSpacePoint;
+use Neos\ContentRepository\Core\DimensionSpace\Exception\DimensionSpacePointNotFound;
 use Neos\ContentRepository\Core\DimensionSpace\OriginDimensionSpacePoint;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Command\CreateNodeAggregateWithNode;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Dto\NodeAggregateIdsByNodePaths;
@@ -69,6 +68,7 @@ use Neos\ContentRepository\Core\Projection\ContentGraph;
 use Neos\ContentRepository\Core\Projection\ContentGraph\ContentSubgraphInterface;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindAncestorNodesFilter;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindChildNodesFilter;
+use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindDescendantNodesFilter;
 use Neos\ContentRepository\Core\SharedModel;
 use Neos\ContentRepository\Core\SharedModel\Exception\DimensionSpacePointIsNotYetOccupied;
 use Neos\ContentRepository\Core\SharedModel\Exception\NodeAggregateCurrentlyDoesNotExist;
@@ -86,9 +86,11 @@ use Neos\ContentRepository\Core\SharedModel\Exception\NodeNameIsAlreadyCovered;
 use Neos\ContentRepository\Core\SharedModel\Exception\NodeTypeIsAbstract;
 use Neos\ContentRepository\Core\SharedModel\Exception\NodeTypeIsOfTypeRoot;
 use Neos\ContentRepository\Core\SharedModel\Exception\PropertyCannotBeSet;
+use Neos\ContentRepository\Core\SharedModel\Exception\WorkspaceDoesNotExist;
 use Neos\ContentRepository\Core\SharedModel\Exception\ReferenceCannotBeSet;
 use Neos\ContentRepository\Core\SharedModel\Node\NodeVariantSelectionStrategy;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
+use Neos\ContentRepositoryRegistry\Exception\ContentRepositoryNotFoundException;
 use Neos\Neos\Domain\Exception\TetheredNodesCannotBePartiallyCopied;
 use Neos\Neos\Domain\Service\NodeDuplication\NodeAggregateIdMapping;
 use Neos\Neos\Domain\Service\NodeDuplicationService;
@@ -119,7 +121,6 @@ final readonly class Nodes
         private ContentRepositoryRegistry $contentRepositoryRegistry,
         private ContentSubgraphs $contentSubgraphs,
         private SubgraphResolver $subgraphResolver,
-        private SiteFinder $siteFinder,
         private NodeSerializer $nodeSerializer,
         private PropertyValues $propertyValues,
         private UriPathSegments $uriPathSegments,
@@ -128,15 +129,14 @@ final readonly class Nodes
         private NodeRestoration $nodeRestoration,
         private NodeMoveCommand $nodeMoveCommand,
         private NodeDuplicationService $nodeDuplicationService,
-        private Connection $dbal,
     ) {
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes',
         method: 'GET',
-        summary: 'List nodes',
-        description: 'A page of the nodes in the workspace and dimension space point: with filterByHierarchy the nodes below a node (type childOf its direct child nodes, in their order unless sorted, type descendantOf all of them), with filterByReference the nodes that reference a node, a node once per reference. The two can\'t be combined, each is a query of its own. With filterByNodeAggregateId the nodes with these ids, in their order, all on one page unless limit is given, e.g. to read the labels of several nodes in one request: ids of nodes the workspace and dimension space point don\'t have, or the account may not read, are left out (no 404), filterByNodeType applies, filterByHierarchy, filterByReference, filterByProperty, search and sort can\'t be combined with it. Without any of them, all nodes below the site node of the content repository\'s default site (Neos.Neos.defaultSiteNodeName if it is in the content repository, else its first online site by name). filterByNodeType, filterByProperty and search narrow them down. sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. include, hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Hidden nodes are visible as in getNode.',
+        summary: 'List nodes by their ids',
+        description: 'The nodes with these aggregate ids in the workspace and dimension space point, in the order of the ids, all on one page unless limit is given, e.g. to read the labels of several nodes in one request. Ids of nodes the workspace and dimension space point don\'t have, or the account may not read, are left out. filterByNodeType narrows them down. include and hasChildrenOfNodeType work as in getNode, for each node.',
         operationId: 'listNodes',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -144,77 +144,238 @@ final readonly class Nodes
     )]
     public function list(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The workspace to read the nodes in, live if omitted')]
-        Workspaces\Schema\WorkspaceName|null $workspaceName = null,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON. If omitted, the default one of the content repository\'s default site (Neos.Neos.defaultSiteNodeName if it is in the content repository, else its first online site by name), the only one of a content repository without a site')]
+        #[Parameter(in: 'query', description: 'The ids of the nodes, comma-separated, at most 100, in the order the nodes are listed in')]
+        NodeAggregateIds $nodeAggregateIds,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, the one without dimensions if omitted')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-        #[Parameter(in: 'query', description: 'The nodes below a node: filterByHierarchy[type] childOf (its direct child nodes) or descendantOf (all nodes below it) and filterByHierarchy[nodeAggregateId]. Not with filterByReference')]
-        HierarchyFilter|null $filterByHierarchy = null,
-        #[Parameter(in: 'query', description: 'The nodes that reference a node: filterByReference[nodeAggregateId], optionally filterByReference[name] for the references of that name only. Not with filterByHierarchy')]
-        ReferenceFilter|null $filterByReference = null,
-        #[Parameter(in: 'query', description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        #[Parameter(in: 'query', description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it')]
         NodeTypeCriteria|null $filterByNodeType = null,
-        #[Parameter(in: 'query', description: 'The nodes with these aggregate ids, comma-separated, at most 100, in their order (all on one page unless limit is given), the ones not found or not readable left out. Not with filterByHierarchy, filterByReference, filterByProperty, search or sort')]
-        NodeAggregateIds|null $filterByNodeAggregateId = null,
+        #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
+        Offset $offset = new Offset(0),
+        #[Parameter(in: 'query', description: 'How many items at most, as many as there are ids if omitted, 100 at most')]
+        Limit|null $limit = null,
+        #[Parameter(in: 'query', description: 'What to include beyond each node\'s own fields, comma-separated: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren')]
+        NodeIncludePaths $include = new NodeIncludePaths(''),
+        #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted')]
+        NodeTypeCriteria|null $hasChildrenOfNodeType = null,
+    ): Schema\PaginatedNodeListing|BadRequest|NotFound {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->contentRepositoryId);
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->workspaceName, $dimensionSpacePoint?->dimensionSpacePoint ?? DimensionSpacePoint::createWithoutDimensions());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFound::contentRepository($contentRepositoryId->value);
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFound::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        } catch (DimensionSpacePointNotFound) {
+            return BadRequest::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $dimensionSpacePoint->value ?? '{}', $contentRepositoryId->value));
+        }
+
+        $nodeTypes = $filterByNodeType !== null ? ContentGraph\Filter\NodeType\ExpandedNodeTypeCriteria::create($filterByNodeType->nodeTypeCriteria, $contentRepository->getNodeTypeManager()) : null;
+        $nodes = [];
+        foreach ($nodeAggregateIds->nodeAggregateIds as $id) {
+            $node = $subgraph->findNodeById($id);
+            if ($node !== null && ($nodeTypes?->matches($node->nodeTypeName) ?? true)) {
+                $nodes[] = $node;
+            }
+        }
+        $limit ??= new Limit(count($nodeAggregateIds->nodeAggregateIds));
+
+        return new Schema\PaginatedNodeListing(
+            new Schema\NodeList(...array_map(fn (ContentGraph\Node $node) => $this->node($node, $include, $hasChildrenOfNodeType?->nodeTypeCriteria), array_slice($nodes, $offset->value, $limit->value))),
+            new ListingMeta(count($nodes)),
+            ListingLinks::for($request, $offset, $limit, count($nodes)),
+        );
+    }
+
+    #[Operation(
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/children',
+        method: 'GET',
+        summary: 'List child nodes',
+        description: 'A page of the direct child nodes of a node in the workspace and dimension space point, in their order unless sorted, none if there is no such node the account may read. filterByNodeType, filterByProperty and search narrow them down. sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. include and hasChildrenOfNodeType work as in getNode, for each node.',
+        operationId: 'listChildNodes',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
+        ],
+    )]
+    public function listChildNodes(
+        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
+        ServerRequestInterface $request,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, the one without dimensions if omitted')]
+        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it')]
+        NodeTypeCriteria|null $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
         PropertyCriteria|null $filterByProperty = null,
         #[Parameter(in: 'query', description: 'Only nodes with a property containing this text')]
         SearchTerm|null $search = null,
         #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
-        Sort|null $sort = null,
+        NodeSort|null $sort = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
-        Offset|null $offset = null,
-        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted (with filterByNodeAggregateId as many as it has), 100 at most')]
-        Limit|null $limit = null,
+        Offset $offset = new Offset(0),
+        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
+        Limit $limit = new Limit(Limit::DEFAULT),
         #[Parameter(in: 'query', description: 'What to include beyond each node\'s own fields, comma-separated: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren')]
-        IncludePaths|null $include = null,
+        NodeIncludePaths $include = new NodeIncludePaths(''),
         #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted')]
         NodeTypeCriteria|null $hasChildrenOfNodeType = null,
-        #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
-        bool $includeRemoved = false,
-    ): Schema\PaginatedNodeListing|NotFound|BadRequest {
-        $offset ??= Offset::none();
-        // all the nodes asked for by their ids on one page, unless a limit says otherwise
-        $limit ??= $filterByNodeAggregateId !== null ? Limit::fromInteger(count($filterByNodeAggregateId->toNodeAggregateIds())) : Limit::default();
-        $include ??= IncludePaths::none();
-        $unsupported = $include->unsupported(self::INCLUDE_PATHS);
-        if ($unsupported !== null) {
-            return $unsupported;
+    ): Schema\PaginatedNodeListing|BadRequest|NotFound {
+        try {
+            $subgraph = $this->contentRepositoryRegistry
+                ->get($contentRepositoryId->contentRepositoryId)
+                ->getContentSubgraph($workspaceName->workspaceName, $dimensionSpacePoint?->dimensionSpacePoint ?? DimensionSpacePoint::createWithoutDimensions());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFound::contentRepository($contentRepositoryId->value);
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFound::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        } catch (DimensionSpacePointNotFound) {
+            return BadRequest::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $dimensionSpacePoint->value ?? '{}', $contentRepositoryId->value));
         }
-        $query = NodeQuery::create($filterByHierarchy, $filterByReference, $filterByNodeType, $filterByNodeAggregateId, $filterByProperty, $search, $sort, $offset, $limit);
-        if ($query instanceof BadRequest) {
-            return $query;
-        }
-        $hasChildrenOf = self::hasChildrenOf($hasChildrenOfNodeType);
-        if ($hasChildrenOf instanceof BadRequest) {
-            return $hasChildrenOf;
-        }
-        $subgraph = $this->subgraph($contentRepositoryId, $workspaceName, $dimensionSpacePoint, $includeRemoved);
-        if (!$subgraph instanceof ContentSubgraphInterface) {
-            return $subgraph;
-        }
-        $nodeTypeManager = $this->contentRepositoryRegistry->get($subgraph->getContentRepositoryId())->getNodeTypeManager();
-        if ($query->selectsByNodeAggregateId()) {
-            $found = $query->findByNodeAggregateIds($subgraph, $nodeTypeManager);
-        } else {
-            $entryPointId = $query->entryPoint();
-            $entryPoint = $entryPointId !== null ? $this->subgraphResolver->resolveNodeIn($subgraph, $entryPointId->toNodeAggregateId()) : $this->defaultSiteNode($subgraph);
-            if (!$entryPoint instanceof ContentGraph\Node) {
-                return $entryPoint;
-            }
-            $found = $query->find($entryPoint, $subgraph, $nodeTypeManager, $this->contentRepositoryRegistry->buildService($subgraph->getContentRepositoryId(), new FlatDescendantNodesFactory($this->dbal)));
-        }
-        if ($found instanceof BadRequest) {
-            return $found;
-        }
-        $unknownNodeTypes = $this->unknownNodeTypes($hasChildrenOf, $subgraph->getContentRepositoryId());
-        if ($unknownNodeTypes !== null) {
-            return $unknownNodeTypes;
-        }
-        [$nodes, $total] = $found;
+
+        $filter = FindChildNodesFilter::create(
+            nodeTypes: $filterByNodeType?->nodeTypeCriteria,
+            searchTerm: $search?->searchTerm,
+            propertyValue: $filterByProperty?->propertyValueCriteria,
+            ordering: $sort?->ordering,
+            pagination: ContentGraph\Filter\Pagination\Pagination::fromLimitAndOffset($limit->value, $offset->value),
+        );
+        $childNodes = $subgraph->findChildNodes($nodeAggregateId->nodeAggregateId, $filter);
+        $total = $subgraph->countChildNodes($nodeAggregateId->nodeAggregateId, ContentGraph\Filter\CountChildNodesFilter::fromFindChildNodesFilter($filter));
+
         return new Schema\PaginatedNodeListing(
-            new Schema\NodeList(...array_map(fn (ContentGraph\Node $node) => $this->node($node, $include, $hasChildrenOf), $nodes)),
+            new Schema\NodeList(...$childNodes->map(fn (ContentGraph\Node $childNode) => $this->node($childNode, $include, $hasChildrenOfNodeType?->nodeTypeCriteria))),
+            new ListingMeta($total),
+            ListingLinks::for($request, $offset, $limit, $total),
+        );
+    }
+
+    #[Operation(
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/descendants',
+        method: 'GET',
+        summary: 'List descendant nodes',
+        description: 'A page of all nodes below a node in the workspace and dimension space point, by level and position unless sorted, none if there is no such node the account may read. filterByNodeType, filterByProperty and search narrow them down. sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. include and hasChildrenOfNodeType work as in getNode, for each node.',
+        operationId: 'listDescendantNodes',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
+        ],
+    )]
+    public function listDescendantNodes(
+        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
+        ServerRequestInterface $request,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, the one without dimensions if omitted')]
+        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it')]
+        NodeTypeCriteria|null $filterByNodeType = null,
+        #[Parameter(in: 'query', description: 'Only nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
+        PropertyCriteria|null $filterByProperty = null,
+        #[Parameter(in: 'query', description: 'Only nodes with a property containing this text')]
+        SearchTerm|null $search = null,
+        #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
+        NodeSort|null $sort = null,
+        #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
+        Offset $offset = new Offset(0),
+        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
+        Limit $limit = new Limit(Limit::DEFAULT),
+        #[Parameter(in: 'query', description: 'What to include beyond each node\'s own fields, comma-separated: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren')]
+        NodeIncludePaths $include = new NodeIncludePaths(''),
+        #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted')]
+        NodeTypeCriteria|null $hasChildrenOfNodeType = null,
+    ): Schema\PaginatedNodeListing|BadRequest|NotFound {
+        try {
+            $subgraph = $this->contentRepositoryRegistry
+                ->get($contentRepositoryId->contentRepositoryId)
+                ->getContentSubgraph($workspaceName->workspaceName, $dimensionSpacePoint?->dimensionSpacePoint ?? DimensionSpacePoint::createWithoutDimensions());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFound::contentRepository($contentRepositoryId->value);
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFound::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        } catch (DimensionSpacePointNotFound) {
+            return BadRequest::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $dimensionSpacePoint->value ?? '{}', $contentRepositoryId->value));
+        }
+
+        $filter = FindDescendantNodesFilter::create(
+            nodeTypes: $filterByNodeType?->nodeTypeCriteria,
+            searchTerm: $search?->searchTerm,
+            propertyValue: $filterByProperty?->propertyValueCriteria,
+            ordering: $sort?->ordering,
+            pagination: ContentGraph\Filter\Pagination\Pagination::fromLimitAndOffset($limit->value, $offset->value),
+        );
+        $descendantNodes = $subgraph->findDescendantNodes($nodeAggregateId->nodeAggregateId, $filter);
+        $total = $subgraph->countDescendantNodes($nodeAggregateId->nodeAggregateId, ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter));
+
+        return new Schema\PaginatedNodeListing(
+            new Schema\NodeList(...$descendantNodes->map(fn (ContentGraph\Node $descendantNode) => $this->node($descendantNode, $include, $hasChildrenOfNodeType?->nodeTypeCriteria))),
+            new ListingMeta($total),
+            ListingLinks::for($request, $offset, $limit, $total),
+        );
+    }
+
+    #[Operation(
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/backreferences',
+        method: 'GET',
+        summary: 'List the nodes that reference a node',
+        description: 'A page of the nodes that reference a node in the workspace and dimension space point, a node once per reference, with referenceName only the references of that name, none if there is no such node the account may read. filterByNodeType, filterByProperty and search narrow them down. sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. include and hasChildrenOfNodeType work as in getNode, for each node.',
+        operationId: 'listReferencingNodes',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
+        ],
+    )]
+    public function listReferencingNodes(
+        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
+        ServerRequestInterface $request,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, the one without dimensions if omitted')]
+        Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it')]
+        NodeTypeCriteria|null $filterByNodeType = null,
+        #[Parameter(in: 'query', description: 'Only nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
+        PropertyCriteria|null $filterByProperty = null,
+        #[Parameter(in: 'query', description: 'Only nodes with a property containing this text')]
+        SearchTerm|null $search = null,
+        #[Parameter(in: 'query', description: 'Only the references of this name')]
+        ReferenceName|null $referenceName = null,
+        #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
+        NodeSort|null $sort = null,
+        #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
+        Offset $offset = new Offset(0),
+        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
+        Limit $limit = new Limit(Limit::DEFAULT),
+        #[Parameter(in: 'query', description: 'What to include beyond each node\'s own fields, comma-separated: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren')]
+        NodeIncludePaths $include = new NodeIncludePaths(''),
+        #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted')]
+        NodeTypeCriteria|null $hasChildrenOfNodeType = null,
+    ): Schema\PaginatedNodeListing|BadRequest|NotFound {
+        try {
+            $subgraph = $this->contentRepositoryRegistry
+                ->get($contentRepositoryId->contentRepositoryId)
+                ->getContentSubgraph($workspaceName->workspaceName, $dimensionSpacePoint?->dimensionSpacePoint ?? DimensionSpacePoint::createWithoutDimensions());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFound::contentRepository($contentRepositoryId->value);
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFound::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        } catch (DimensionSpacePointNotFound) {
+            return BadRequest::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $dimensionSpacePoint->value ?? '{}', $contentRepositoryId->value));
+        }
+
+        $filter = ContentGraph\Filter\FindBackReferencesFilter::create(
+            nodeTypes: $filterByNodeType?->nodeTypeCriteria,
+            nodeSearchTerm: $search?->searchTerm,
+            nodePropertyValue: $filterByProperty?->propertyValueCriteria,
+            referenceName: $referenceName?->referenceName,
+            ordering: $sort?->ordering,
+            pagination: ContentGraph\Filter\Pagination\Pagination::fromLimitAndOffset($limit->value, $offset->value),
+        );
+        $referencingNodes = $subgraph->findBackReferences($nodeAggregateId->nodeAggregateId, $filter)->getNodes();
+        $total = $subgraph->countBackReferences($nodeAggregateId->nodeAggregateId, ContentGraph\Filter\CountBackReferencesFilter::fromFindBackReferencesFilter($filter));
+
+        return new Schema\PaginatedNodeListing(
+            new Schema\NodeList(...$referencingNodes->map(fn (ContentGraph\Node $referencingNode) => $this->node($referencingNode, $include, $hasChildrenOfNodeType?->nodeTypeCriteria))),
             new ListingMeta($total),
             ListingLinks::for($request, $offset, $limit, $total),
         );
@@ -1086,33 +1247,21 @@ final readonly class Nodes
      */
     private function unknownNodeTypes(?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf, SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId): ?BadRequest
     {
-        $unknown = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $this->contentRepositoryRegistry->get($contentRepositoryId)->getNodeTypeManager()) : [];
-        return $unknown !== [] ? BadRequest::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknown))) : null;
-    }
-
-    /**
-     * The site node of the content repository's default site in the subgraph, a 404 if there is none the account may
-     * read
-     */
-    private function defaultSiteNode(ContentSubgraphInterface $subgraph): ContentGraph\Node|NotFound
-    {
-        $site = $this->siteFinder->findDefault($subgraph->getContentRepositoryId());
-        if ($site === null) {
-            return NotFound::because(sprintf('There is no site in the content repository %s to list the nodes of, give filterByHierarchy or filterByReference', $subgraph->getContentRepositoryId()->value));
+        if ($hasChildrenOf === null) {
+            return null;
         }
-        return $this->contentSubgraphs->findSiteNodeIn($subgraph, $site)
-            ?? NotFound::because(sprintf(
-                'There is no site node of the site %s in the workspace %s and the dimension space point %s',
-                $site->getNodeName()->value,
-                $subgraph->getWorkspaceName()->value,
-                $subgraph->getDimensionSpacePoint()->toJson(),
-            ));
+        $nodeTypeManager = $this->contentRepositoryRegistry->get($contentRepositoryId)->getNodeTypeManager();
+        $unknown = array_values(array_filter(
+            [...$hasChildrenOf->explicitlyAllowedNodeTypeNames->toStringArray(), ...$hasChildrenOf->explicitlyDisallowedNodeTypeNames->toStringArray()],
+            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
+        ));
+        return $unknown !== [] ? BadRequest::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknown))) : null;
     }
 
     /**
      * @param ContentGraph\Filter\NodeType\NodeTypeCriteria|null $hasChildrenOf the child nodes hasChildren counts, all if null
      */
-    private function node(ContentGraph\Node $node, IncludePaths $include, ?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf = null): Schema\Node
+    private function node(ContentGraph\Node $node, IncludePaths|NodeIncludePaths $include, ?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf = null): Schema\Node
     {
         return Schema\Node::from(
             $node,

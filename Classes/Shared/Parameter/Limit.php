@@ -17,7 +17,7 @@ final readonly class Limit implements ProvidesSchema
     public const int DEFAULT = 25;
     public const int MAX = 100;
 
-    private function __construct(
+    public function __construct(
         public int $value,
     ) {
     }

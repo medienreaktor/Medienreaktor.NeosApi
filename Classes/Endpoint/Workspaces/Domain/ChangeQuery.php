@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Workspaces\Domain;
 
-use Neos\Api\Endpoint\Nodes\Domain\NodeQuery;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeTypeCriteria;
 use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
 use Neos\Api\Endpoint\Workspaces\Parameter\ChangeTypes;
@@ -82,7 +81,10 @@ final readonly class ChangeQuery
     public function page(ServerRequestInterface $request, iterable $pendingChanges, ReadableWorkspace $workspace, ChangeDiffer $changeDiffer, IncludedNodes $includedNodes): PaginatedChangeListing|BadRequest
     {
         $nodeTypeManager = $workspace->contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $this->nodeTypes !== null ? NodeQuery::unknownNodeTypes($this->nodeTypes, $nodeTypeManager) : [];
+        $unknownNodeTypes = $this->nodeTypes !== null ? array_values(array_filter(
+            [...$this->nodeTypes->explicitlyAllowedNodeTypeNames->toStringArray(), ...$this->nodeTypes->explicitlyDisallowedNodeTypeNames->toStringArray()],
+            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
+        )) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequest::because(sprintf('There is no node type %s (filterByNodeType)', implode(', ', $unknownNodeTypes)));
         }

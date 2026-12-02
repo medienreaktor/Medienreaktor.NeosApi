@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: listing nodes has one operation per kind of listing.** `GET
+  /api/cr/{id}/nodes` did several things depending on its filters. It is replaced by four
+  operations below `/api/cr/{id}/workspaces/{workspaceName}/nodes`, with the workspace in
+  the path:
+  - `listNodes` (`…/nodes?nodeAggregateIds=a,b`) reads nodes by their ids, formerly
+    `filterByNodeAggregateId`.
+  - `listChildNodes` (`…/nodes/{nodeAggregateId}/children`), formerly
+    `filterByHierarchy` of type `childOf`.
+  - `listDescendantNodes` (`…/nodes/{nodeAggregateId}/descendants`), formerly
+    `filterByHierarchy` of type `descendantOf`, or no filter at all, which listed the nodes
+    below the content repository's default site.
+  - `listReferencingNodes` (`…/nodes/{nodeAggregateId}/backreferences`), formerly
+    `filterByReference`, with `referenceName` for its `name`.
+
+  They read the nodes with the content repository's own queries, with the permissions and
+  visibility its auth provider gives the account. Without `dimensionSpacePoint` they
+  read the point without dimensions instead of the default site's. Children, descendants or
+  back references of a node that doesn't exist are an empty listing instead of a 404, and an
+  unknown node type in `filterByNodeType` matches no node instead of being a 400.
+  `includeRemoved` is no longer offered for listings; `getNode` still has it.
+- **Listing descendants walks the tree again.** The faster lookup of 2.0.7 is gone in favour
+  of the content repository's `findDescendantNodes()`, which can take seconds below large
+  sites until the content repository itself gets faster.
+
 ## [2.0.7] - 2026-11-26
 
 ### Fixed

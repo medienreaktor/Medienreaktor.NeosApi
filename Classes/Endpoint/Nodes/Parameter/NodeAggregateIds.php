@@ -11,7 +11,7 @@ use Neos\JsonSchema\StringSchema;
 use Neos\Schematic\Schematic;
 
 /**
- * The node aggregate ids of filterByNodeAggregateId (listNodes, listWorkspaceEvents), comma-separated, at most MAX
+ * The node aggregate ids of listNodes and of filterByNodeAggregateId (listWorkspaceEvents), comma-separated, at most MAX
  */
 final readonly class NodeAggregateIds implements ProvidesSchema
 {
@@ -25,28 +25,25 @@ final readonly class NodeAggregateIds implements ProvidesSchema
      */
     private const string ID = '[a-z0-9\-]{1,64}';
 
+    /**
+     * The ids in their order, each once; parsed assuming that the schema validation catches invalid input
+     *
+     * @var list<SharedModel\Node\NodeAggregateId>
+     */
+    public array $nodeAggregateIds;
+
     private function __construct(
         public string $value,
     ) {
+        $this->nodeAggregateIds = array_map(
+            static fn (string $id) => SharedModel\Node\NodeAggregateId::fromString($id),
+            array_values(array_unique(explode(',', $value))),
+        );
     }
 
     public static function fromString(string $value): self
     {
         return Schematic::instantiate(self::class, $value)->valueOrThrow();
-    }
-
-    /**
-     * The ids in their order, each once
-     *
-     * @return list<SharedModel\Node\NodeAggregateId>
-     */
-    public function toNodeAggregateIds(): array
-    {
-        // can't throw: the schema has the same rules
-        return array_map(
-            static fn (string $id) => SharedModel\Node\NodeAggregateId::fromString($id),
-            array_values(array_unique(explode(',', $this->value))),
-        );
     }
 
     /**

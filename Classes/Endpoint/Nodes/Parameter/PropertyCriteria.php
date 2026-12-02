@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Nodes\Parameter;
 
+use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\PropertyValue\Criteria\PropertyValueCriteriaInterface;
+use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\PropertyValue\PropertyValueCriteriaParser;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
@@ -14,9 +16,15 @@ use Neos\Schematic\Schematic;
  */
 final readonly class PropertyCriteria implements ProvidesSchema
 {
+    /**
+     * The parsed value, assuming that the schema validation catches invalid input
+     */
+    public PropertyValueCriteriaInterface $propertyValueCriteria;
+
     private function __construct(
         public string $value,
     ) {
+        $this->propertyValueCriteria = PropertyValueCriteriaParser::parse($value);
     }
 
     public static function fromString(string $value): self

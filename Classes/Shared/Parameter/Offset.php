@@ -14,7 +14,7 @@ use Neos\Schematic\Schematic;
  */
 final readonly class Offset implements ProvidesSchema
 {
-    private function __construct(
+    public function __construct(
         public int $value,
     ) {
     }

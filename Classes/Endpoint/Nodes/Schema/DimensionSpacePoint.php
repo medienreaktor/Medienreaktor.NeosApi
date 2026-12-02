@@ -15,9 +15,15 @@ use Neos\Schematic\Schematic;
  */
 final readonly class DimensionSpacePoint implements ProvidesSchema
 {
+    /**
+     * The parsed value, assuming that the schema validation catches invalid input
+     */
+    public DimensionSpace\DimensionSpacePoint $dimensionSpacePoint;
+
     private function __construct(
         public string $value,
     ) {
+        $this->dimensionSpacePoint = DimensionSpace\DimensionSpacePoint::fromJsonString($value);
     }
 
     public static function fromString(string $value): self

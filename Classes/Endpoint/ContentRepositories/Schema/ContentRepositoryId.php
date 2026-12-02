@@ -12,9 +12,15 @@ use Neos\Schematic\Schematic;
 
 final readonly class ContentRepositoryId implements ProvidesSchema
 {
+    /**
+     * The parsed value, assuming that the schema validation catches invalid input
+     */
+    public SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId;
+
     private function __construct(
         public string $value,
     ) {
+        $this->contentRepositoryId = SharedModel\ContentRepository\ContentRepositoryId::fromString($value);
     }
 
     public static function fromString(string $value): self

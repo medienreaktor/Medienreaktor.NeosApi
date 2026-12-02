@@ -12,9 +12,15 @@ use Neos\Schematic\Schematic;
 
 final readonly class NodeAggregateId implements ProvidesSchema
 {
+    /**
+     * The parsed value, assuming that the schema validation catches invalid input
+     */
+    public SharedModel\Node\NodeAggregateId $nodeAggregateId;
+
     private function __construct(
         public string $value,
     ) {
+        $this->nodeAggregateId = SharedModel\Node\NodeAggregateId::fromString($value);
     }
 
     public static function fromString(string $value): self

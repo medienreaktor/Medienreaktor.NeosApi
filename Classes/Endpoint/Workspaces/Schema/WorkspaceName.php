@@ -12,9 +12,15 @@ use Neos\Schematic\Schematic;
 
 final readonly class WorkspaceName implements ProvidesSchema
 {
+    /**
+     * The parsed value, assuming that the schema validation catches invalid input
+     */
+    public SharedModel\Workspace\WorkspaceName $workspaceName;
+
     private function __construct(
         public string $value,
     ) {
+        $this->workspaceName = SharedModel\Workspace\WorkspaceName::fromString($value);
     }
 
     public static function fromString(string $value): self

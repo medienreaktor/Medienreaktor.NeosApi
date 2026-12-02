@@ -15,9 +15,15 @@ use Neos\Schematic\Schematic;
  */
 final readonly class NodeTypeCriteria implements ProvidesSchema
 {
+    /**
+     * The parsed value, assuming that the schema validation catches invalid input
+     */
+    public NodeType\NodeTypeCriteria $nodeTypeCriteria;
+
     private function __construct(
         public string $value,
     ) {
+        $this->nodeTypeCriteria = NodeType\NodeTypeCriteria::fromFilterString($value);
     }
 
     public static function fromString(string $value): self
