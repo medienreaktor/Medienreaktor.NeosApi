@@ -16,7 +16,7 @@ use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 /**
  * All sites, as JSON:API's top level: the items in data, the total in meta. Not paged, so no links
  */
-final readonly class SitesListingResponse implements ApiResponse, ProvidesSchema
+final readonly class SiteListingResponse implements ApiResponse, ProvidesSchema
 {
     use SuccessfulTrait;
 

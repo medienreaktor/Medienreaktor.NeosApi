@@ -13,7 +13,7 @@ use Neos\Api\Endpoint\Sites\Response\DomainCreatedResponse;
 use Neos\Api\Endpoint\Sites\Response\DomainResponse;
 use Neos\Api\Endpoint\Sites\Response\SiteCreatedResponse;
 use Neos\Api\Endpoint\Sites\Response\SiteResponse;
-use Neos\Api\Endpoint\Sites\Response\SitesListingResponse;
+use Neos\Api\Endpoint\Sites\Response\SiteListingResponse;
 use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Infrastructure\Http\JsonBody;
 use Neos\Api\Security\ApiAuthContextProvider;
@@ -68,7 +68,7 @@ final readonly class Sites
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_READ],
         ],
     )]
-    public function list(): SitesListingResponse|ServerErrorResponse
+    public function list(): SiteListingResponse|ServerErrorResponse
     {
         $sites = [];
         foreach ($this->siteRepository->findAll()->toArray() as $site) {
@@ -88,7 +88,7 @@ final readonly class Sites
             }
             $sites[] = Schema\Site::from($site, $siteNode, $this->persistenceManager);
         }
-        return SitesListingResponse::from($sites);
+        return SiteListingResponse::from($sites);
     }
 
     #[Operation(

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\ContentRepositories;
 
-use Neos\Api\Endpoint\ContentRepositories\Response\ContentRepositoriesListingResponse;
+use Neos\Api\Endpoint\ContentRepositories\Response\ContentRepositoryListingResponse;
 use Neos\Api\Endpoint\ContentRepositories\Response\ContentRepositoryResponse;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
@@ -37,9 +37,9 @@ final readonly class ContentRepositories
             ApiAuthContextProvider::SCOPES => [ApiScopes::CONTENTREPOSITORIES_READ],
         ],
     )]
-    public function list(): ContentRepositoriesListingResponse
+    public function list(): ContentRepositoryListingResponse
     {
-        return ContentRepositoriesListingResponse::from($this->contentRepositoryRegistry->getContentRepositoryIds());
+        return ContentRepositoryListingResponse::from($this->contentRepositoryRegistry->getContentRepositoryIds());
     }
 
     #[Operation(

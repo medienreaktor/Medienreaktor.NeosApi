@@ -15,7 +15,7 @@ use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 /**
  * All data sources, as JSON:API's top level: the items in data, the total in meta. Not paged, so no links
  */
-final readonly class DataSourcesListingResponse implements ApiResponse, ProvidesSchema
+final readonly class DataSourceListingResponse implements ApiResponse, ProvidesSchema
 {
     use SuccessfulTrait;
 

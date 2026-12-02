@@ -6,7 +6,7 @@ namespace Neos\Api\Endpoint\DataSources;
 
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\DataSources\Response\DataSourceResponse;
-use Neos\Api\Endpoint\DataSources\Response\DataSourcesListingResponse;
+use Neos\Api\Endpoint\DataSources\Response\DataSourceListingResponse;
 use Neos\Api\Endpoint\Nodes;
 use Neos\Api\Endpoint\Nodes\Domain\SubgraphResolver;
 use Neos\Api\Endpoint\Workspaces;
@@ -50,9 +50,9 @@ final readonly class DataSources
             ApiAuthContextProvider::SCOPES => [ApiScopes::DATASOURCES_READ],
         ],
     )]
-    public function list(): DataSourcesListingResponse
+    public function list(): DataSourceListingResponse
     {
-        return DataSourcesListingResponse::from(Schema\DataSourceList::from(array_map('strval', array_keys(DataSourceController::getDataSources($this->objectManager)))));
+        return DataSourceListingResponse::from(Schema\DataSourceList::from(array_map('strval', array_keys(DataSourceController::getDataSources($this->objectManager)))));
     }
 
     #[Operation(

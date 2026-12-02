@@ -16,7 +16,7 @@ use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 /**
  * The IDs of all content repositories, as JSON:API's top level: the items in data, the total in meta. Not paged, so no links
  */
-final readonly class ContentRepositoriesListingResponse implements ApiResponse, ProvidesSchema
+final readonly class ContentRepositoryListingResponse implements ApiResponse, ProvidesSchema
 {
     use SuccessfulTrait;
 
