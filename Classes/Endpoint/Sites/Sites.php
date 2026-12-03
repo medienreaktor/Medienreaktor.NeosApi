@@ -204,8 +204,6 @@ final readonly class Sites
         $domain = new Model\Domain();
         $newDomain->applyTo($domain);
         $domain->setSite($site);
-        // the inverse side, which Site::getPrimaryDomain() falls back to
-        $site->getDomains()->add($domain);
         $this->domainRepository->add($domain);
         return DomainCreatedResponse::from($domain);
     }
@@ -302,7 +300,6 @@ final readonly class Sites
             $site->setPrimaryDomain(null);
             $this->siteRepository->update($site);
         }
-        $site->getDomains()->removeElement($domain);
         $this->domainRepository->remove($domain);
         return null;
     }
