@@ -43,6 +43,7 @@ use Neos\Api\Shared\Parameter\Sort;
 use Neos\Api\Shared\Response\BadRequest;
 use Neos\Api\Shared\Response\Conflict;
 use Neos\Api\Shared\Response\Forbidden;
+use Neos\Api\Shared\Response\NoContent;
 use Neos\Api\Shared\Response\NotFound;
 use Neos\Api\Shared\Response\UnprocessableContent;
 use Neos\Api\Shared\Schema\ListingLinks;
@@ -160,7 +161,7 @@ final readonly class Nodes
         NodeIncludePaths $include = new NodeIncludePaths(''),
         #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted')]
         NodeTypeCriteria|null $hasChildrenOfNodeType = null,
-    ): Schema\PaginatedNodeListing|BadRequest|NotFound {
+    ): Response\NodeListing|BadRequest|NotFound {
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->contentRepositoryId);
             $subgraph = $contentRepository->getContentSubgraph($workspaceName->workspaceName, $dimensionSpacePoint?->dimensionSpacePoint ?? DimensionSpacePoint::createWithoutDimensions());
@@ -182,7 +183,7 @@ final readonly class Nodes
         }
         $limit ??= new Limit(count($nodeAggregateIds->nodeAggregateIds));
 
-        return new Schema\PaginatedNodeListing(
+        return new Response\NodeListing(
             new Schema\NodeList(...array_map(fn (ContentGraph\Node $node) => $this->node($node, $include, $hasChildrenOfNodeType?->nodeTypeCriteria), array_slice($nodes, $offset->value, $limit->value))),
             new ListingMeta(count($nodes)),
             ListingLinks::for($request, $offset, $limit, count($nodes)),
@@ -222,7 +223,7 @@ final readonly class Nodes
         NodeIncludePaths $include = new NodeIncludePaths(''),
         #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted')]
         NodeTypeCriteria|null $hasChildrenOfNodeType = null,
-    ): Schema\PaginatedNodeListing|BadRequest|NotFound {
+    ): Response\NodeListing|BadRequest|NotFound {
         try {
             $subgraph = $this->contentRepositoryRegistry
                 ->get($contentRepositoryId->contentRepositoryId)
@@ -245,7 +246,7 @@ final readonly class Nodes
         $childNodes = $subgraph->findChildNodes($nodeAggregateId->nodeAggregateId, $filter);
         $total = $subgraph->countChildNodes($nodeAggregateId->nodeAggregateId, ContentGraph\Filter\CountChildNodesFilter::fromFindChildNodesFilter($filter));
 
-        return new Schema\PaginatedNodeListing(
+        return new Response\NodeListing(
             new Schema\NodeList(...$childNodes->map(fn (ContentGraph\Node $childNode) => $this->node($childNode, $include, $hasChildrenOfNodeType?->nodeTypeCriteria))),
             new ListingMeta($total),
             ListingLinks::for($request, $offset, $limit, $total),
@@ -285,7 +286,7 @@ final readonly class Nodes
         NodeIncludePaths $include = new NodeIncludePaths(''),
         #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted')]
         NodeTypeCriteria|null $hasChildrenOfNodeType = null,
-    ): Schema\PaginatedNodeListing|BadRequest|NotFound {
+    ): Response\NodeListing|BadRequest|NotFound {
         try {
             $subgraph = $this->contentRepositoryRegistry
                 ->get($contentRepositoryId->contentRepositoryId)
@@ -308,7 +309,7 @@ final readonly class Nodes
         $descendantNodes = $subgraph->findDescendantNodes($nodeAggregateId->nodeAggregateId, $filter);
         $total = $subgraph->countDescendantNodes($nodeAggregateId->nodeAggregateId, ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter));
 
-        return new Schema\PaginatedNodeListing(
+        return new Response\NodeListing(
             new Schema\NodeList(...$descendantNodes->map(fn (ContentGraph\Node $descendantNode) => $this->node($descendantNode, $include, $hasChildrenOfNodeType?->nodeTypeCriteria))),
             new ListingMeta($total),
             ListingLinks::for($request, $offset, $limit, $total),
@@ -350,7 +351,7 @@ final readonly class Nodes
         NodeIncludePaths $include = new NodeIncludePaths(''),
         #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted')]
         NodeTypeCriteria|null $hasChildrenOfNodeType = null,
-    ): Schema\PaginatedNodeListing|BadRequest|NotFound {
+    ): Response\NodeListing|BadRequest|NotFound {
         try {
             $subgraph = $this->contentRepositoryRegistry
                 ->get($contentRepositoryId->contentRepositoryId)
@@ -374,7 +375,7 @@ final readonly class Nodes
         $referencingNodes = $subgraph->findBackReferences($nodeAggregateId->nodeAggregateId, $filter)->getNodes();
         $total = $subgraph->countBackReferences($nodeAggregateId->nodeAggregateId, ContentGraph\Filter\CountBackReferencesFilter::fromFindBackReferencesFilter($filter));
 
-        return new Schema\PaginatedNodeListing(
+        return new Response\NodeListing(
             new Schema\NodeList(...$referencingNodes->map(fn (ContentGraph\Node $referencingNode) => $this->node($referencingNode, $include, $hasChildrenOfNodeType?->nodeTypeCriteria))),
             new ListingMeta($total),
             ListingLinks::for($request, $offset, $limit, $total),
@@ -494,7 +495,7 @@ final readonly class Nodes
         NodeTypeCriteria|null $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), e.g. for a trash, false if omitted')]
         bool $includeRemoved = false,
-    ): Schema\Node|NotFound|BadRequest {
+    ): Response\Node|NotFound|BadRequest {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
         if ($unsupported !== null) {
@@ -508,7 +509,11 @@ final readonly class Nodes
         if (!$node instanceof ContentGraph\Node) {
             return $node;
         }
-        return $this->unknownNodeTypes($hasChildrenOf, $node->contentRepositoryId) ?? $this->node($node, $include, $hasChildrenOf);
+        $unknownNodeTypes = $this->unknownNodeTypes($hasChildrenOf, $node->contentRepositoryId);
+        if ($unknownNodeTypes !== null) {
+            return $unknownNodeTypes;
+        }
+        return new Response\Node($this->node($node, $include, $hasChildrenOf));
     }
 
     #[Operation(
@@ -530,7 +535,7 @@ final readonly class Nodes
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
+    ): Response\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
             return $node;
@@ -542,7 +547,12 @@ final readonly class Nodes
         // NodePropertiesUpdate only validated the body, a map schematic can't build
         /** @var array<string, mixed> $values */
         $values = json_decode((string)$request->getBody(), true, flags: JSON_THROW_ON_ERROR);
-        return $this->setProperties($node, $nodeType, $values) ?? $this->reread($node);
+        $failed = $this->setProperties($node, $nodeType, $values);
+        if ($failed !== null) {
+            return $failed;
+        }
+        $changed = $this->reread($node);
+        return $changed instanceof Schema\Node ? new Response\Node($changed) : $changed;
     }
 
     #[Operation(
@@ -563,7 +573,7 @@ final readonly class Nodes
         #[RequestBody(description: 'What to generate it from, {} for the title')] NodeUriPathSegmentGenerate $source,
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, its language the one to transliterate in, as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
+    ): Response\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
             return $node;
@@ -579,7 +589,12 @@ final readonly class Nodes
         if ($uriPathSegment === '') {
             return UnprocessableContent::because(sprintf('There is nothing to generate the uriPathSegment of the node %s from, it has no title', $node->aggregateId->value));
         }
-        return $this->setProperties($node, $nodeType, ['uriPathSegment' => $uriPathSegment]) ?? $this->reread($node);
+        $failed = $this->setProperties($node, $nodeType, ['uriPathSegment' => $uriPathSegment]);
+        if ($failed !== null) {
+            return $failed;
+        }
+        $changed = $this->reread($node);
+        return $changed instanceof Schema\Node ? new Response\Node($changed) : $changed;
     }
 
     #[Operation(
@@ -601,7 +616,7 @@ final readonly class Nodes
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'The text to generate it from, e.g. a title not saved yet. If omitted or empty, the node\'s title')]
         string|null $text = null,
-    ): Schema\UriPathSegment|NotFound|BadRequest|UnprocessableContent {
+    ): Response\UriPathSegment|NotFound|BadRequest|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
             return $node;
@@ -615,7 +630,7 @@ final readonly class Nodes
         }
         $uriPathSegment = $this->uriPathSegmentOf($node, $text);
         return $uriPathSegment !== ''
-            ? new Schema\UriPathSegment($uriPathSegment)
+            ? new Response\UriPathSegment($uriPathSegment)
             : UnprocessableContent::because(sprintf('There is nothing to generate the uriPathSegment of the node %s from', $node->aggregateId->value));
     }
 
@@ -680,7 +695,7 @@ final readonly class Nodes
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
+    ): Response\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
             return $node;
@@ -711,7 +726,8 @@ final readonly class Nodes
                 return $failed;
             }
         }
-        return $this->reread($node, include: IncludePaths::fromString('references'));
+        $changed = $this->reread($node, include: IncludePaths::fromString('references'));
+        return $changed instanceof Schema\Node ? new Response\Node($changed) : $changed;
     }
 
     #[Operation(
@@ -731,14 +747,14 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[Parameter(in: 'query', description: 'The dimension space point to delete the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): NotFound|BadRequest|Forbidden|UnprocessableContent|null {
+    ): NoContent|NotFound|BadRequest|Forbidden|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
             return $node;
         }
         try {
             // Neos soft removes, never RemoveNodeAggregate in a workspace, see NeosSubtreeTag::removed()
-            return $this->send($node, sprintf('delete the node %s', $node->aggregateId->value), TagSubtree::create(
+            $failed = $this->send($node, sprintf('delete the node %s', $node->aggregateId->value), TagSubtree::create(
                 $node->workspaceName,
                 $node->aggregateId,
                 $node->dimensionSpacePoint,
@@ -750,6 +766,7 @@ final readonly class Nodes
         } catch (NodeAggregateIsRoot) {
             return UnprocessableContent::because(sprintf('The node %s is a root node, which can\'t be deleted', $node->aggregateId->value));
         }
+        return $failed ?? new NoContent();
     }
 
     #[Operation(
@@ -770,7 +787,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[Parameter(in: 'query', description: 'The dimension space point to tag the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): Schema\Node|NotFound|BadRequest|Forbidden|UnprocessableContent {
+    ): Response\Node|NotFound|BadRequest|Forbidden|UnprocessableContent {
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
             return UnprocessableContent::because('Nodes can\'t be tagged removed, deleteNode removes them');
         }
@@ -786,7 +803,11 @@ final readonly class Nodes
         } catch (NodeAggregateIsTethered) {
             return UnprocessableContent::because(sprintf('The node %s is tethered to its parent, it can\'t be tagged %s', $node->aggregateId->value, $tag->value));
         }
-        return $failed ?? $this->reread($node);
+        if ($failed !== null) {
+            return $failed;
+        }
+        $changed = $this->reread($node);
+        return $changed instanceof Schema\Node ? new Response\Node($changed) : $changed;
     }
 
     #[Operation(
@@ -807,7 +828,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[Parameter(in: 'query', description: 'The dimension space point to untag the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): Schema\Node|NotFound|BadRequest|Forbidden|UnprocessableContent {
+    ): Response\Node|NotFound|BadRequest|Forbidden|UnprocessableContent {
         // removed nodes aren't found, restoring them is up to restore()
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
             return UnprocessableContent::because('removed can\'t be untagged, restoreNode restores removed nodes');
@@ -821,7 +842,11 @@ final readonly class Nodes
         } catch (SubtreeIsNotTagged) {
             return NotFound::because(sprintf('The node %s isn\'t tagged %s itself', $node->aggregateId->value, $tag->value));
         }
-        return $failed ?? $this->reread($node);
+        if ($failed !== null) {
+            return $failed;
+        }
+        $changed = $this->reread($node);
+        return $changed instanceof Schema\Node ? new Response\Node($changed) : $changed;
     }
 
     #[Operation(
@@ -840,7 +865,7 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The workspace to restore the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[AuthContext] ApiCaller $caller,
-    ): NotFound|Forbidden|Conflict|null {
+    ): NoContent|NotFound|Forbidden|Conflict {
         // removed nodes aren't in any subgraph, they are found in the content graph, as in Neos' RestoreController
         $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller->account);
         if (!$workspace instanceof ReadableWorkspace) {
@@ -864,7 +889,7 @@ final readonly class Nodes
             // no node to send() for, removed nodes aren't in any subgraph
             return Forbidden::because(sprintf('You may not restore the node %s in the workspace %s', $id->value, $workspace->workspace->workspaceName->value));
         }
-        return null;
+        return new NoContent();
     }
 
     #[Operation(
@@ -885,7 +910,7 @@ final readonly class Nodes
         #[RequestBody(description: 'The new node type')] NodeTypeChange $change,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, the change is to all of them, as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
+    ): Response\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
             return $node;
@@ -895,7 +920,8 @@ final readonly class Nodes
             return UnprocessableContent::because(sprintf('There is no node type %s', $nodeTypeName->value));
         }
         if ($nodeTypeName->equals($node->nodeTypeName)) {
-            return $this->reread($node);
+            $unchanged = $this->reread($node);
+            return $unchanged instanceof Schema\Node ? new Response\Node($unchanged) : $unchanged;
         }
         try {
             // as Neos UI, which soft removes the child nodes the new node type doesn't allow, see NeosSubtreeTag::removed()
@@ -910,7 +936,11 @@ final readonly class Nodes
         } catch (NodeAggregateIsRoot | NodeAggregateIsTethered | NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException $exception) {
             return UnprocessableContent::because($exception->getMessage());
         }
-        return $failed ?? $this->reread($node);
+        if ($failed !== null) {
+            return $failed;
+        }
+        $changed = $this->reread($node);
+        return $changed instanceof Schema\Node ? new Response\Node($changed) : $changed;
     }
 
     #[Operation(
@@ -931,7 +961,7 @@ final readonly class Nodes
         #[RequestBody(description: 'Where to move the node')] NodeMove $target,
         #[Parameter(in: 'query', description: 'The dimension space point to move the node in, the others as its moveNodeStrategy says, as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
+    ): Response\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         if ($target->parentNodeAggregateId === null && $target->succeedingSiblingNodeAggregateId === null) {
             return BadRequest::because('Give parentNodeAggregateId or succeedingSiblingNodeAggregateId, or both');
         }
@@ -968,7 +998,11 @@ final readonly class Nodes
         } catch (NodeAggregateIsRoot | NodeAggregateIsTethered | NodeConstraintException | NodeAggregateIsDescendant | NodeAggregateIsNoChild | NodeAggregateIsNoSibling $exception) {
             return UnprocessableContent::because($exception->getMessage());
         }
-        return $failed ?? $this->reread($node);
+        if ($failed !== null) {
+            return $failed;
+        }
+        $changed = $this->reread($node);
+        return $changed instanceof Schema\Node ? new Response\Node($changed) : $changed;
     }
 
     #[Operation(
@@ -989,7 +1023,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName|null $workspaceName = null,
         #[Parameter(in: 'query', description: 'What to include beyond each variant\'s own fields, comma-separated: references, children, children.references')]
         IncludePaths|null $include = null,
-    ): Schema\NodeVariantListing|NotFound|BadRequest {
+    ): Response\NodeVariantListing|NotFound|BadRequest {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::VARIANT_INCLUDE_PATHS);
         if ($unsupported !== null) {
@@ -1004,7 +1038,7 @@ final readonly class Nodes
             return NotFound::because(sprintf('There is no node %s in the workspace %s', $nodeAggregateId->value, $workspace->workspace->workspaceName->value));
         }
         $covered = $this->contentSubgraphs->findCoveredDimensionSpacePoints($workspace->contentRepository, $workspace->workspace->workspaceName, $nodeAggregateId->toNodeAggregateId(), excludeDisabled: false) ?? [];
-        return new Schema\NodeVariantListing(
+        return new Response\NodeVariantListing(
             new Schema\NodeList(...array_map(fn (ContentGraph\Node $variant) => $this->node($variant, $include), $variants)),
             new Schema\NodeVariantListingMeta(count($variants), Schema\DimensionSpacePointList::from($covered)),
         );

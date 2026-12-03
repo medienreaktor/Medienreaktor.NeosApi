@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Listing descendants walks the tree again.** The faster lookup of 2.0.7 is gone in favour
   of the content repository's `findDescendantNodes()`, which can take seconds below large
   sites until the content repository itself gets faster.
+- **The OpenAPI document describes the successful responses of the node operations**
+  instead of only saying "OK". The schema `PaginatedNodeListing` is now called
+  `NodeListing`, which renames the type in generated clients. The JSON is the same.
 
 ## [2.0.7] - 2026-11-26
 
