@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Users\RequestBody;
 
-use Neos\Api\Endpoint\Users\Domain\NameAndEmailChange;
 use Neos\Api\Endpoint\Users\Schema\EmailAddress;
 use Neos\Api\Endpoint\Users\Schema\PersonNamePart;
 use Neos\Api\Endpoint\Users\Schema\RoleIdentifierList;
@@ -37,7 +36,13 @@ final readonly class UserUpdate implements ProvidesSchema
      */
     public function applyTo(Model\User $user): void
     {
-        (new NameAndEmailChange($this->firstName, $this->lastName, $this->email))->applyTo($user);
+        if ($this->firstName !== null) {
+            $user->getName()->setFirstName($this->firstName->value);
+        }
+        if ($this->lastName !== null) {
+            $user->getName()->setLastName($this->lastName->value);
+        }
+        $this->email?->makePrimaryOf($user);
     }
 
     /**

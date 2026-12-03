@@ -6,6 +6,7 @@ namespace Neos\Api\Endpoint\Users\Schema;
 
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
+use Neos\Neos\Domain\Model;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
 /**
@@ -23,6 +24,18 @@ final readonly class UserList implements ProvidesSchema, \IteratorAggregate
     public function __construct(User ...$users)
     {
         $this->users = array_values($users);
+    }
+
+    /**
+     * @param iterable<Model\User> $users
+     */
+    public static function from(iterable $users): self
+    {
+        $items = [];
+        foreach ($users as $user) {
+            $items[] = User::from($user);
+        }
+        return new self(...$items);
     }
 
     public static function schema(): Schema

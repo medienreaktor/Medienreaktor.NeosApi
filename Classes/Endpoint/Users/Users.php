@@ -8,6 +8,8 @@ use Neos\Api\Endpoint\Users\RequestBody\UserCreate;
 use Neos\Api\Endpoint\Users\RequestBody\UserPasswordSet;
 use Neos\Api\Endpoint\Users\RequestBody\UserUpdate;
 use Neos\Api\Endpoint\Users\Response\UserCreatedResponse;
+use Neos\Api\Endpoint\Users\Response\UserListingResponse;
+use Neos\Api\Endpoint\Users\Response\UserResponse;
 use Neos\Api\Security\AccountPrivileges;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiCaller;
@@ -20,8 +22,6 @@ use Neos\Api\Shared\Response\ForbiddenResponse;
 use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Api\Shared\Schema\ListingLinks;
-use Neos\Api\Shared\Schema\ListingMeta;
-use Neos\Flow\Security\Account;
 use Neos\Flow\Security\Policy\PolicyService;
 use Neos\Neos\Domain\Model;
 use Neos\Neos\Domain\Service\UserService;
@@ -64,18 +64,14 @@ final readonly class Users
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
-    ): Schema\PaginatedUserListing {
+    ): UserListingResponse {
         $offset ??= Offset::none();
         $limit ??= Limit::default();
         $users = $this->userService->getUsers();
         $total = $users->count();
         // a copy of the query, paged in the database
         $query = $users->getQuery()->setOffset($offset->value)->setLimit($limit->value);
-        return new Schema\PaginatedUserListing(
-            new Schema\UserList(...array_map(Schema\User::from(...), $query->execute()->toArray())),
-            new ListingMeta($total),
-            ListingLinks::for($request, $offset, $limit, $total),
-        );
+        return UserListingResponse::from($query->execute(), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
@@ -95,9 +91,15 @@ final readonly class Users
         if ($this->userService->getUser($newUser->username->value) !== null) {
             return ConflictResponse::because(sprintf('There is an account with the username %s already', $newUser->username->value));
         }
-        $roleError = $this->checkAssignable($caller->account, $newUser->roleIdentifiers());
-        if ($roleError !== null) {
-            return $roleError;
+        // an unknown or abstract role is a 422 (Flow can't assign abstract roles to accounts), one you may not give a 403
+        foreach ($newUser->roleIdentifiers() as $roleIdentifier) {
+            if (!$this->policyService->hasRole($roleIdentifier) || $this->policyService->getRole($roleIdentifier)->isAbstract()) {
+                return UnprocessableContentResponse::because(sprintf('There is no role %s that can be assigned to an account', $roleIdentifier));
+            }
+        }
+        $notAssignable = array_diff($newUser->roleIdentifiers(), array_keys($this->accountPrivileges->assignableRoles($caller->account)));
+        if ($notAssignable !== []) {
+            return ForbiddenResponse::because(sprintf('You can only give users roles you have yourself, not %s', implode(', ', $notAssignable)));
         }
         $user = new Model\User();
         $newUser->applyTo($user);
@@ -107,7 +109,7 @@ final readonly class Users
             $user,
             $newUser->roleIdentifiers(),
         );
-        return new UserCreatedResponse(Schema\User::from($user));
+        return UserCreatedResponse::from($user);
     }
 
     #[Operation(
@@ -119,10 +121,13 @@ final readonly class Users
             ApiAuthContextProvider::SCOPES => [ApiScopes::USERS_READ],
         ],
     )]
-    public function get(Schema\UserId $userId): Schema\User|NotFoundResponse
+    public function get(Schema\UserId $userId): UserResponse|NotFoundResponse
     {
         $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
-        return $user instanceof Model\User ? Schema\User::from($user) : NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
+        if (!$user instanceof Model\User) {
+            return NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
+        }
+        return UserResponse::from($user);
     }
 
     #[Operation(
@@ -139,7 +144,7 @@ final readonly class Users
         #[AuthContext] ApiCaller $caller,
         Schema\UserId $userId,
         #[RequestBody(description: 'The properties to change')] UserUpdate $patch,
-    ): Schema\User|NotFoundResponse|ForbiddenResponse|UnprocessableContentResponse {
+    ): UserResponse|NotFoundResponse|ForbiddenResponse|UnprocessableContentResponse {
         $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
         if (!$user instanceof Model\User) {
             return NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
@@ -153,9 +158,15 @@ final readonly class Users
             if ($roleIdentifiers === []) {
                 return UnprocessableContentResponse::because('A user needs at least one role');
             }
-            $roleError = $this->checkAssignable($caller->account, $roleIdentifiers);
-            if ($roleError !== null) {
-                return $roleError;
+            // an unknown or abstract role is a 422 (Flow can't assign abstract roles to accounts), one you may not give a 403
+            foreach ($roleIdentifiers as $roleIdentifier) {
+                if (!$this->policyService->hasRole($roleIdentifier) || $this->policyService->getRole($roleIdentifier)->isAbstract()) {
+                    return UnprocessableContentResponse::because(sprintf('There is no role %s that can be assigned to an account', $roleIdentifier));
+                }
+            }
+            $notAssignable = array_diff($roleIdentifiers, array_keys($this->accountPrivileges->assignableRoles($caller->account)));
+            if ($notAssignable !== []) {
+                return ForbiddenResponse::because(sprintf('You can only give users roles you have yourself, not %s', implode(', ', $notAssignable)));
             }
             if ($isCaller) {
                 // as Neos' user module: don't lock yourself out
@@ -183,7 +194,7 @@ final readonly class Users
         } elseif ($patch->active === false) {
             $this->userService->deactivateUser($user);
         }
-        return Schema\User::from($user);
+        return UserResponse::from($user);
     }
 
     #[Operation(
@@ -236,26 +247,6 @@ final readonly class Users
             return ForbiddenResponse::because('You can only manage users whose roles you have yourself');
         }
         $this->userService->deleteUser($user);
-        return null;
-    }
-
-    /**
-     * An unknown or abstract role is a 422 (Flow can't assign abstract roles to accounts), one the account may not
-     * give is a 403
-     *
-     * @param list<string> $roleIdentifiers
-     */
-    private function checkAssignable(Account $account, array $roleIdentifiers): ForbiddenResponse|UnprocessableContentResponse|null
-    {
-        foreach ($roleIdentifiers as $roleIdentifier) {
-            if (!$this->policyService->hasRole($roleIdentifier) || $this->policyService->getRole($roleIdentifier)->isAbstract()) {
-                return UnprocessableContentResponse::because(sprintf('There is no role %s that can be assigned to an account', $roleIdentifier));
-            }
-        }
-        $notAssignable = array_diff($roleIdentifiers, array_keys($this->accountPrivileges->assignableRoles($account)));
-        if ($notAssignable !== []) {
-            return ForbiddenResponse::because(sprintf('You can only give users roles you have yourself, not %s', implode(', ', $notAssignable)));
-        }
         return null;
     }
 }

@@ -6,6 +6,7 @@ namespace Neos\Api\Endpoint\Users\Response;
 
 use Neos\Api\Endpoint\Users\Schema\User;
 use Neos\Api\Shared\Response\CreatedTrait;
+use Neos\Neos\Domain\Model;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
@@ -16,9 +17,14 @@ final readonly class UserCreatedResponse implements ApiResponseWithHeaders
 {
     use CreatedTrait;
 
-    public function __construct(
+    private function __construct(
         private User $user,
     ) {
+    }
+
+    public static function from(Model\User $user): self
+    {
+        return new self(User::from($user));
     }
 
     public static function description(): string
