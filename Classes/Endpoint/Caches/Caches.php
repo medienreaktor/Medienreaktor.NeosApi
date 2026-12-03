@@ -13,7 +13,7 @@ use Neos\Flow\Cache\CacheManager;
 use Neos\OpenApi\Attributes\Operation;
 
 /**
- * The caches of Flow and its packages, configured in Caches.yaml
+ * The caches
  */
 final readonly class Caches
 {

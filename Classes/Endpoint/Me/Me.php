@@ -26,7 +26,7 @@ use Neos\OpenApi\Attributes\RequestBody;
 use Neos\Party\Domain\Service\PartyService;
 
 /**
- * The account of the access token
+ * The authentication
  */
 final readonly class Me
 {

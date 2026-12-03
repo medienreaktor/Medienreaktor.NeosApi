@@ -15,7 +15,7 @@ use Neos\OpenApi\Response\ApiResponse;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
 /**
- * The account an access token acts as and what the token grants
+ * The authenticated token and account with scopes
  */
 final readonly class MeResponse implements ApiResponse, ProvidesSchema
 {

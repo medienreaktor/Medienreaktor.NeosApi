@@ -17,9 +17,7 @@ use Neos\Neos\Domain\Model;
 use Neos\OpenApi\Response\ApiResponse;
 
 /**
- * The Neos user of an account and what it may change about itself
- *
- * The schema is written out, preferences is a map, which schematic can't discover from an array
+ * The Neos user profile associated with the account
  */
 final readonly class ProfileResponse implements ApiResponse, ProvidesSchema
 {
