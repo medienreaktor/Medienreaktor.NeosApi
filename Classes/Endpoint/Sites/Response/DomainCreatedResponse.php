@@ -50,6 +50,6 @@ final readonly class DomainCreatedResponse implements ApiResponseWithHeaders
     public function headers(): array
     {
         // resolved against POST …/sites/{siteNodeName}/domains, this is …/domains/{hostname}
-        return ['Location' => 'domains/' . $this->domain->hostname->value];
+        return ['Location' => 'domains/' . $this->domain->hostname];
     }
 }

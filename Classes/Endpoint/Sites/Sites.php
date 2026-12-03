@@ -147,7 +147,7 @@ final readonly class Sites
         }
         $primaryDomain = null;
         if ($patch->primaryDomain !== null) {
-            $primaryDomain = self::findDomainOfSite($site, $patch->primaryDomain);
+            $primaryDomain = $site->getDomains()->findFirst(fn (int $key, Model\Domain $domain) => $domain->getHostname() === $patch->primaryDomain->value);
             if ($primaryDomain === null || !$primaryDomain->getActive()) {
                 return UnprocessableContentResponse::because(sprintf('The site has no active domain with the host name %s', $patch->primaryDomain->value));
             }
@@ -199,7 +199,7 @@ final readonly class Sites
         }
         // not findOneByHost(), which matches subdomains as well
         $query = $this->domainRepository->createQuery();
-        if ($query->matching($query->equals('hostname', $newDomain->hostname->value, false))->count() > 0) {
+        if ($query->matching($query->equals('hostname', $newDomain->hostname->value))->count() > 0) {
             return ConflictResponse::because(sprintf('There is a domain with the host name %s already', $newDomain->hostname->value));
         }
         $domain = new Model\Domain();
@@ -226,7 +226,7 @@ final readonly class Sites
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
         }
-        $domain = self::findDomainOfSite($site, $hostname);
+        $domain = $site->getDomains()->findFirst(fn (int $key, Model\Domain $domain) => $domain->getHostname() === $hostname->value);
         if ($domain === null) {
             return NotFoundResponse::because(sprintf('The site has no domain with the host name %s', $hostname->value));
         }
@@ -253,14 +253,14 @@ final readonly class Sites
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
         }
-        $domain = self::findDomainOfSite($site, $hostname);
+        $domain = $site->getDomains()->findFirst(fn (int $key, Model\Domain $domain) => $domain->getHostname() === $hostname->value);
         if ($domain === null) {
             return NotFoundResponse::because(sprintf('The site has no domain with the host name %s', $hostname->value));
         }
-        if ($patch->hostname !== null && strcasecmp($patch->hostname->value, $domain->getHostname()) !== 0) {
-            // not findOneByHost(), which matches subdomains as well; host names are case-insensitive, so a change of case alone is no conflict
+        if ($patch->hostname !== null && $patch->hostname->value !== $domain->getHostname()) {
+            // not findOneByHost(), which matches subdomains as well
             $query = $this->domainRepository->createQuery();
-            if ($query->matching($query->equals('hostname', $patch->hostname->value, false))->count() > 0) {
+            if ($query->matching($query->equals('hostname', $patch->hostname->value))->count() > 0) {
                 return ConflictResponse::because(sprintf('There is a domain with the host name %s already', $patch->hostname->value));
             }
         }
@@ -297,7 +297,7 @@ final readonly class Sites
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
         }
-        $domain = self::findDomainOfSite($site, $hostname);
+        $domain = $site->getDomains()->findFirst(fn (int $key, Model\Domain $domain) => $domain->getHostname() === $hostname->value);
         if ($domain === null) {
             return NotFoundResponse::because(sprintf('The site has no domain with the host name %s', $hostname->value));
         }
@@ -307,20 +307,6 @@ final readonly class Sites
         }
         $site->getDomains()->removeElement($domain);
         $this->domainRepository->remove($domain);
-        return null;
-    }
-
-    /**
-     * The domain of the site with the host name, which is unique across all sites (Neos' Domain has it as its identity)
-     * and case-insensitive, unlike the database's comparison on PostgreSQL
-     */
-    private static function findDomainOfSite(Model\Site $site, Schema\Hostname $hostname): ?Model\Domain
-    {
-        foreach ($site->getDomains() as $domain) {
-            if (strcasecmp($domain->getHostname(), $hostname->value) === 0) {
-                return $domain;
-            }
-        }
         return null;
     }
 }

@@ -18,6 +18,8 @@ class SitesTest extends ContentRepositoryTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // getSite reads the site node in live, which needs Neos' workspace tables
+        $this->requireContentRepository();
         $userService = $this->objectManager->get(UserService::class);
         $userService->createUser('admin', 'password', 'Ada', 'Admin', ['Neos.Neos:Administrator']);
         $userService->createUser('editor', 'password', 'Edith', 'Editor', ['Neos.Neos:Editor']);
@@ -194,7 +196,7 @@ class SitesTest extends ContentRepositoryTestCase
     #[Test]
     public function administratorsChangeSites(): void
     {
-        $response = $this->patch('/api/sites/demo', $this->token('admin-machine', 'sites.update'), ['name' => 'Renamed Site', 'online' => false, 'primaryDomain' => 'EXAMPLE.com']);
+        $response = $this->patch('/api/sites/demo', $this->token('admin-machine', 'sites.update'), ['name' => 'Renamed Site', 'online' => false, 'primaryDomain' => 'example.com']);
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         $site = self::json($response);
@@ -275,24 +277,29 @@ class SitesTest extends ContentRepositoryTestCase
         self::assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
 
         self::assertSame(409, $this->patch('/api/sites/demo/domains/example.com', $token, ['hostname' => 'other.example.com'])->getStatusCode());
-        // a domain keeps its own host name, and may change its case
+        // a domain keeps its own host name
         self::assertSame(200, $this->patch('/api/sites/demo/domains/example.com', $token, ['hostname' => 'example.com'])->getStatusCode());
-        $response = $this->patch('/api/sites/demo/domains/example.com', $token, ['hostname' => 'Example.com']);
-        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('Example.com', self::json($response)['hostname']);
-        // host names are case-insensitive
-        self::assertSame(409, $this->post('/api/sites/other/domains', $token, ['hostname' => 'WWW.Example.com'])->getStatusCode());
-        self::assertSame(409, $this->patch('/api/sites/demo/domains/example.com', $token, ['hostname' => 'Other.Example.com'])->getStatusCode());
     }
 
     #[Test]
-    public function domainsAreFoundByTheirHostnameIgnoringCase(): void
+    public function hostnamesAreLowercase(): void
     {
-        $response = $this->get('/api/sites/demo/domains/WWW.Example.COM', $this->token('admin-machine', 'sites.read'));
+        // Neos matches the request's host, which is lowercase, exactly: a domain with capitals would never match
+        $token = $this->token('admin-machine', 'sites.update');
+        self::assertSame(400, $this->post('/api/sites/other/domains', $token, ['hostname' => 'New.example.com'])->getStatusCode());
+        self::assertSame(400, $this->patch('/api/sites/demo/domains/example.com', $token, ['hostname' => 'Example.com'])->getStatusCode());
+        self::assertSame(400, $this->patch('/api/sites/demo', $token, ['primaryDomain' => 'EXAMPLE.com'])->getStatusCode());
+        self::assertSame(400, $this->get('/api/sites/demo/domains/WWW.example.com', $this->token('admin-machine', 'sites.read'))->getStatusCode());
 
+        // one written with capitals outside of the API is still listed as it is
+        $other = $this->objectManager->get(SiteRepository::class)->findOneByNodeName('other');
+        self::assertNotNull($other);
+        $this->addDomain($other, 'Upper.example.com', null, null);
+        $this->persistenceManager->persistAll();
+        $this->persistenceManager->clearState();
+        $response = $this->get('/api/sites/other', $this->token('admin-machine', 'sites.read'));
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('www.example.com', self::json($response)['hostname']);
-        self::assertSame(204, $this->delete('/api/sites/demo/domains/Example.com', $this->token('admin-machine', 'sites.update'))->getStatusCode());
+        self::assertSame(['Upper.example.com', 'other.example.com'], array_column(self::json($response)['domains'], 'hostname'));
     }
 
     #[Test]

@@ -25,12 +25,13 @@ final readonly class Hostname implements ProvidesSchema
     {
         static $schema = null;
         return $schema ??= StringSchema::create(
-            description: 'A host name without scheme, port or path',
+            description: 'A host name in lowercase, without scheme, port or path',
             examples: ['www.example.com'],
             minLength: 4,
             maxLength: 253,
-            // the host names of Neos' HostnameValidator, which the Domain entity is validated with
-            pattern: '^(localhost|((?!-)[a-zA-Z0-9-]{1,63}(?<!-)\\.)*(?!-)[a-zA-Z]{2,63}(?<!-))$',
+            // the host names of Neos' HostnameValidator, which the Domain entity is validated with, in lowercase only:
+            // Neos matches the request's host, which is lowercase, exactly
+            pattern: '^(localhost|((?!-)[a-z0-9-]{1,63}(?<!-)\\.)*(?!-)[a-z]{2,63}(?<!-))$',
         );
     }
 }

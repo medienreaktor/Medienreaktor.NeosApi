@@ -20,8 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   /api/sites/{siteNodeName}/domains/{hostname}` replace `…/domains/{domainId}`, `Domain` no
   longer has `id`, `PATCH /api/sites/{siteNodeName}` takes `primaryDomain` (a host name)
   instead of `primaryDomainId`, and `createDomain`'s `Location` is `domains/{hostname}`. The
-  host name is unique across all sites in Neos and is matched case-insensitively, also when
-  checking for a domain with the same host name on create and change.
+  host name is unique across all sites in Neos.
+- **Breaking: host names are lowercase.** A host name with capitals, in a path or a body, is a
+  400: Neos matches the request's host, which is lowercase, exactly, so such a domain would
+  never match.
 
 ## [2.0.7] - 2026-11-26
 
