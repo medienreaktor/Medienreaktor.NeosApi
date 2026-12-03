@@ -34,7 +34,13 @@ final readonly class Caches
     )]
     public function list(): CacheListingResponse
     {
-        return CacheListingResponse::from($this->configurations());
+        $configurations = $this->cacheManager->getCacheConfigurations();
+        // Default is the configuration the others are merged with, not a cache itself
+        $default = $configurations['Default'] ?? [];
+        unset($configurations['Default']);
+        ksort($configurations, SORT_STRING);
+        $configurations = array_map(static fn (array $configuration) => $configuration + $default, $configurations);
+        return CacheListingResponse::from($configurations);
     }
 
     #[Operation(
@@ -65,28 +71,16 @@ final readonly class Caches
     )]
     public function flush(Schema\CacheId $cacheId): NotFoundResponse|UnprocessableContentResponse|null
     {
-        $configuration = $this->configurations()[$cacheId->value] ?? null;
-        if ($configuration === null) {
+        // Default is the configuration the others inherit, not a cache: hasCache() would still say yes
+        if ($cacheId->value === 'Default' || !$this->cacheManager->hasCache($cacheId->value)) {
             return NotFoundResponse::because(sprintf('There is no cache with the ID %s', $cacheId->value));
         }
-        if ((bool)$configuration['persistent']) {
+        // isCachePersistent() only knows caches that have been created, getCache() creates it
+        $cache = $this->cacheManager->getCache($cacheId->value);
+        if ($this->cacheManager->isCachePersistent($cacheId->value)) {
             return UnprocessableContentResponse::because(sprintf('The cache %s is persistent, it isn\'t flushed', $cacheId->value));
         }
-        $this->cacheManager->getCache($cacheId->value)->flush();
+        $cache->flush();
         return null;
-    }
-
-    /**
-     * The configured caches by ID, sorted, each merged with the Default configuration (which isn't a cache itself)
-     *
-     * @return array<string,array<string,mixed>>
-     */
-    private function configurations(): array
-    {
-        $configurations = $this->cacheManager->getCacheConfigurations();
-        $default = $configurations['Default'] ?? [];
-        unset($configurations['Default']);
-        ksort($configurations, SORT_STRING);
-        return array_map(static fn (array $configuration) => $configuration + $default, $configurations);
     }
 }
