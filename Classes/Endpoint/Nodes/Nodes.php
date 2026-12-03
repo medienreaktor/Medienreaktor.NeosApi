@@ -26,6 +26,7 @@ use Neos\Api\Endpoint\Nodes\RequestBody\NodeTypeChange;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeUriPathSegmentGenerate;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeVariantCreate;
 use Neos\Api\Endpoint\Nodes\Response\NodeCreatedResponse;
+use Neos\Api\Endpoint\Sites;
 use Neos\Api\Endpoint\Workspaces;
 use Neos\Api\Endpoint\Workspaces\Domain\ReadableWorkspace;
 use Neos\Api\Endpoint\Workspaces\Domain\WorkspaceResolver;
@@ -90,6 +91,8 @@ use Neos\ContentRepository\Core\SharedModel\Exception\ReferenceCannotBeSet;
 use Neos\ContentRepository\Core\SharedModel\Node\NodeVariantSelectionStrategy;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\Neos\Domain\Exception\TetheredNodesCannotBePartiallyCopied;
+use Neos\Neos\Domain\Model\Site;
+use Neos\Neos\Domain\Repository\SiteRepository;
 use Neos\Neos\Domain\Service\NodeDuplication\NodeAggregateIdMapping;
 use Neos\Neos\Domain\Service\NodeDuplicationService;
 use Neos\Neos\Domain\SubtreeTagging\NeosSubtreeTag;
@@ -120,6 +123,7 @@ final readonly class Nodes
         private ContentSubgraphs $contentSubgraphs,
         private SubgraphResolver $subgraphResolver,
         private SiteFinder $siteFinder,
+        private SiteRepository $siteRepository,
         private NodeSerializer $nodeSerializer,
         private PropertyValues $propertyValues,
         private UriPathSegments $uriPathSegments,
@@ -348,6 +352,56 @@ final readonly class Nodes
             return $hasChildrenOf;
         }
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint, $includeRemoved);
+        if (!$node instanceof ContentGraph\Node) {
+            return $node;
+        }
+        return $this->unknownNodeTypes($hasChildrenOf, $node->contentRepositoryId) ?? $this->node($node, $include, $hasChildrenOf);
+    }
+
+    #[Operation(
+        path: '/sites/{siteNodeName}/node',
+        method: 'GET',
+        summary: 'Get the site node of a site',
+        description: 'The site node of the site, the entry point to its content, in the workspace and dimension space point, as getNode returns it: include and hasChildrenOfNodeType work as there, e.g. include=children for the documents of its first level. Its nodeAggregateId is the one getNode, listNodes (filterByHierarchy[nodeAggregateId]) and the other node operations take, in the site\'s content repository (contentRepositoryId of getSite). A 404 if there is no such site or no site node the account may read in the workspace and dimension space point.',
+        operationId: 'getSiteNode',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
+        ],
+    )]
+    public function getSiteNode(
+        Sites\Schema\SiteNodeName $siteNodeName,
+        #[Parameter(in: 'query', description: 'The workspace to read the site node in, live if omitted')]
+        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the site node in, as JSON. The site\'s default one if omitted (defaultDimensionSpacePoint of getSite), the one the frontend renders its home page in')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'What to include beyond the node\'s own fields, comma-separated, as for getNode: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren')]
+        ?IncludePaths $include = null,
+        #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, as for getNode')]
+        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
+    ): Schema\Node|NotFoundResponse|BadRequestResponse {
+        $include ??= IncludePaths::none();
+        $unsupported = $include->unsupported(self::INCLUDE_PATHS);
+        if ($unsupported !== null) {
+            return $unsupported;
+        }
+        $hasChildrenOf = self::hasChildrenOf($hasChildrenOfNodeType);
+        if ($hasChildrenOf instanceof BadRequestResponse) {
+            return $hasChildrenOf;
+        }
+        $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
+        if ($site === null) {
+            return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
+        }
+        $configuration = $site->getConfiguration();
+        $subgraph = $this->subgraph(
+            ContentRepositories\Schema\ContentRepositoryId::fromString($configuration->contentRepositoryId->value),
+            $workspaceName,
+            $dimensionSpacePoint ?? Schema\DimensionSpacePoint::from($configuration->defaultDimensionSpacePoint),
+        );
+        if (!$subgraph instanceof ContentSubgraphInterface) {
+            return $subgraph;
+        }
+        $node = $this->siteNode($subgraph, $site);
         if (!$node instanceof ContentGraph\Node) {
             return $node;
         }
@@ -1108,6 +1162,14 @@ final readonly class Nodes
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site in the content repository %s to list the nodes of, give filterByHierarchy or filterByReference', $subgraph->getContentRepositoryId()->value));
         }
+        return $this->siteNode($subgraph, $site);
+    }
+
+    /**
+     * The site node of the site in the subgraph, a 404 if there is none the account may read
+     */
+    private function siteNode(ContentSubgraphInterface $subgraph, Site $site): ContentGraph\Node|NotFoundResponse
+    {
         return $this->contentSubgraphs->findSiteNodeIn($subgraph, $site)
             ?? NotFoundResponse::because(sprintf(
                 'There is no site node of the site %s in the workspace %s and the dimension space point %s',

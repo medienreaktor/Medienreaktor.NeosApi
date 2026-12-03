@@ -6,7 +6,6 @@ namespace Neos\Api\Endpoint\Sites\Response;
 
 use Neos\Api\Endpoint\Sites\Schema\Site;
 use Neos\Api\Shared\Response\SuccessfulTrait;
-use Neos\ContentRepository\Core\Projection\ContentGraph\Node;
 use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Neos\Domain\Model;
 use Neos\OpenApi\Binding\TypeReference;
@@ -26,9 +25,9 @@ final readonly class SiteResponse implements ApiResponse
     ) {
     }
 
-    public static function from(Model\Site $site, ?Node $siteNode, PersistenceManagerInterface $persistenceManager): self
+    public static function from(Model\Site $site, PersistenceManagerInterface $persistenceManager): self
     {
-        return new self(Site::from($site, $siteNode, $persistenceManager));
+        return new self(Site::from($site, $persistenceManager));
     }
 
     public static function bodyType(): TypeReference

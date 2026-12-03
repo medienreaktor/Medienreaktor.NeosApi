@@ -65,8 +65,6 @@ class SitesTest extends ContentRepositoryTestCase
                 ['id' => $this->primaryDomainId, 'hostname' => 'www.example.com', 'scheme' => 'https', 'port' => null, 'active' => true, 'isPrimary' => true, 'url' => 'https://www.example.com'],
             ],
             'primaryDomain' => 'https://www.example.com',
-            // there is no content repository in the Testing context
-            'nodeAggregateId' => null,
             'defaultDimensionSpacePoint' => '{"language":"en_US"}',
         ], $sites[1]);
         self::assertFalse($sites[0]['online']);
@@ -478,7 +476,12 @@ class SitesTest extends ContentRepositoryTestCase
         self::assertSame([['oauth2' => ['sites.read']]], $document['paths']['/sites']['get']['security']);
         self::assertSame([['oauth2' => ['sites.update']]], $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['delete']['security']);
         self::assertSame([['oauth2' => ['sites.delete']]], $document['paths']['/sites/{siteNodeName}']['delete']['security']);
-        self::assertEqualsCanonicalizing([201, 400, 401, 409, 422, 500], array_keys($document['paths']['/sites']['post']['responses']));
+        self::assertEqualsCanonicalizing([201, 400, 401, 409, 422], array_keys($document['paths']['/sites']['post']['responses']));
+        self::assertArrayNotHasKey('nodeAggregateId', $document['components']['schemas']['Site']['properties']);
+        // the site node is read separately, with the nodes' scope
+        self::assertSame('getSiteNode', $document['paths']['/sites/{siteNodeName}/node']['get']['operationId']);
+        self::assertSame([['oauth2' => ['nodes.read']]], $document['paths']['/sites/{siteNodeName}/node']['get']['security']);
+        self::assertSame('#/components/schemas/Node', $document['paths']['/sites/{siteNodeName}/node']['get']['responses'][200]['content']['application/json']['schema']['$ref']);
         self::assertArrayHasKey('Location', $document['paths']['/sites']['post']['responses'][201]['headers']);
         self::assertSame('boolean', $document['components']['schemas']['Site']['properties']['online']['type']);
         self::assertArrayHasKey('SiteUpdate', $document['components']['schemas']);

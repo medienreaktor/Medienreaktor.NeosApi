@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`GET /api/sites/{siteNodeName}/node` (`getSiteNode`) reads the site node of a site**,
+  the entry point to its content, as `getNode` returns it: in `live` and the site's default
+  dimension space point unless `workspaceName` or `dimensionSpacePoint` is given, with
+  `include` and `hasChildrenOfNodeType` as for `getNode`. Scope `nodes.read`. A 404 if there
+  is no such site or no site node the account may read.
+
+### Changed
+
+- **Breaking: a site no longer has `nodeAggregateId`.** `GET /api/sites`, `GET`, `POST` and
+  `PATCH /api/sites/{siteNodeName}` now answer from the sites and domains alone, without
+  reading the content repository: no site node lookup per site, no `null` for site nodes
+  the account may not read or a content repository that isn't set up, and no 500 for one
+  that can't be read. Clients that took the site node's id from a site read it with
+  `getSiteNode` instead.
+
 ## [2.0.7] - 2026-11-26
 
 ### Fixed

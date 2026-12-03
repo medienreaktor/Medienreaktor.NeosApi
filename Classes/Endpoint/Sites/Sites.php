@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Sites;
 
-use Doctrine\DBAL\Exception as DBALException;
 use Neos\Api\Endpoint\Sites\RequestBody\DomainCreate;
 use Neos\Api\Endpoint\Sites\RequestBody\DomainUpdate;
 use Neos\Api\Endpoint\Sites\RequestBody\SiteCreate;
@@ -14,16 +13,13 @@ use Neos\Api\Endpoint\Sites\Response\DomainResponse;
 use Neos\Api\Endpoint\Sites\Response\SiteCreatedResponse;
 use Neos\Api\Endpoint\Sites\Response\SiteResponse;
 use Neos\Api\Endpoint\Sites\Response\SiteListingResponse;
-use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Infrastructure\Http\JsonBody;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Response\ConflictResponse;
 use Neos\Api\Shared\Response\NotFoundResponse;
-use Neos\Api\Shared\Response\ServerErrorResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
-use Neos\ContentRepositoryRegistry\Exception\InvalidConfigurationException;
 use Neos\Flow\Package\PackageManager;
 use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Neos\Domain\Model;
@@ -34,18 +30,12 @@ use Neos\Neos\Domain\Service\SiteService;
 use Neos\OpenApi\Attributes\Operation;
 use Neos\OpenApi\Attributes\RequestBody;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Log\LoggerInterface;
 
 /**
  * The Neos sites and their domains
  */
 final readonly class Sites
 {
-    /**
-     * The code of the exception WorkspaceMetadataAndRoleRepository throws if it can't read the metadata
-     */
-    private const int WORKSPACE_METADATA_MISSING = 1727782164;
-
     public function __construct(
         private SiteRepository $siteRepository,
         private DomainRepository $domainRepository,
@@ -53,8 +43,6 @@ final readonly class Sites
         private PackageManager $packageManager,
         private ContentRepositoryRegistry $contentRepositoryRegistry,
         private PersistenceManagerInterface $persistenceManager,
-        private ContentSubgraphs $contentSubgraphs,
-        private LoggerInterface $logger,
     ) {
     }
 
@@ -62,33 +50,15 @@ final readonly class Sites
         path: '/sites',
         method: 'GET',
         summary: 'List all sites',
-        description: 'All Neos sites, including the offline ones, ordered by name. nodeAggregateId is the site node, the entry point for GET /cr/{contentRepositoryId}/nodes/{nodeAggregateId} and filterByHierarchy[nodeAggregateId] of GET /cr/{contentRepositoryId}/nodes, defaultDimensionSpacePoint the dimension space point the frontend renders the home page in: give it as dimensionSpacePoint there, the default is the one of the content repository\'s default site.',
+        description: 'All Neos sites, including the offline ones, ordered by name. GET /sites/{siteNodeName}/node reads a site\'s site node, the entry point to its content. defaultDimensionSpacePoint is the dimension space point the frontend renders the home page in.',
         operationId: 'listSites',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_READ],
         ],
     )]
-    public function list(): SiteListingResponse|ServerErrorResponse
+    public function list(): SiteListingResponse
     {
-        $sites = [];
-        foreach ($this->siteRepository->findAll()->toArray() as $site) {
-            // null if the account may read no site node, or the content repository can't be built or isn't set up (also
-            // Neos' migrations): sites and their domains are managed without it, e.g. before ./flow cr:setup
-            try {
-                $siteNode = $this->contentSubgraphs->findSiteNode($site, excludeDisabled: false);
-            } catch (InvalidConfigurationException | DBALException) {
-                $siteNode = null;
-            } catch (\RuntimeException $exception) {
-                // Neos' workspace metadata table is missing
-                if ($exception->getCode() !== self::WORKSPACE_METADATA_MISSING) {
-                    $this->logger->error(sprintf('The site node of the site %s can\'t be read: %s', $site->getNodeName()->value, $exception->getMessage()), ['exception' => $exception]);
-                    return ServerErrorResponse::because(sprintf('The site node of the site %s can\'t be read', $site->getNodeName()->value));
-                }
-                $siteNode = null;
-            }
-            $sites[] = Schema\Site::from($site, $siteNode, $this->persistenceManager);
-        }
-        return SiteListingResponse::from($sites);
+        return SiteListingResponse::from($this->siteRepository->findAll(), $this->persistenceManager);
     }
 
     #[Operation(
@@ -103,7 +73,7 @@ final readonly class Sites
     )]
     public function create(
         #[RequestBody(description: 'The site')] SiteCreate $newSite,
-    ): SiteCreatedResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
+    ): SiteCreatedResponse|ConflictResponse|UnprocessableContentResponse {
         $nodeName = $newSite->siteNodeName();
         if ($this->siteRepository->findOneByNodeName($nodeName->value) !== null) {
             return ConflictResponse::because(sprintf('There is a site with the node name %s already', $nodeName->value));
@@ -124,21 +94,7 @@ final readonly class Sites
             $nodeName->value,
             !($newSite->online ?? true),
         );
-        // null if the account may read no site node, or the content repository can't be built or isn't set up (also
-        // Neos' migrations): sites and their domains are managed without it, e.g. before ./flow cr:setup
-        try {
-            $siteNode = $this->contentSubgraphs->findSiteNode($site, excludeDisabled: false);
-        } catch (InvalidConfigurationException | DBALException) {
-            $siteNode = null;
-        } catch (\RuntimeException $exception) {
-            // Neos' workspace metadata table is missing
-            if ($exception->getCode() !== self::WORKSPACE_METADATA_MISSING) {
-                $this->logger->error(sprintf('The site node of the site %s can\'t be read: %s', $site->getNodeName()->value, $exception->getMessage()), ['exception' => $exception]);
-                return ServerErrorResponse::because(sprintf('The site %s was created, but its site node can\'t be read', $site->getNodeName()->value));
-            }
-            $siteNode = null;
-        }
-        return SiteCreatedResponse::from($site, $siteNode, $this->persistenceManager);
+        return SiteCreatedResponse::from($site, $this->persistenceManager);
     }
 
     #[Operation(
@@ -150,27 +106,13 @@ final readonly class Sites
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_READ],
         ],
     )]
-    public function get(Schema\SiteNodeName $siteNodeName): SiteResponse|NotFoundResponse|ServerErrorResponse
+    public function get(Schema\SiteNodeName $siteNodeName): SiteResponse|NotFoundResponse
     {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
         }
-        // null if the account may read no site node, or the content repository can't be built or isn't set up (also
-        // Neos' migrations): sites and their domains are managed without it, e.g. before ./flow cr:setup
-        try {
-            $siteNode = $this->contentSubgraphs->findSiteNode($site, excludeDisabled: false);
-        } catch (InvalidConfigurationException | DBALException) {
-            $siteNode = null;
-        } catch (\RuntimeException $exception) {
-            // Neos' workspace metadata table is missing
-            if ($exception->getCode() !== self::WORKSPACE_METADATA_MISSING) {
-                $this->logger->error(sprintf('The site node of the site %s can\'t be read: %s', $site->getNodeName()->value, $exception->getMessage()), ['exception' => $exception]);
-                return ServerErrorResponse::because(sprintf('The site node of the site %s can\'t be read', $site->getNodeName()->value));
-            }
-            $siteNode = null;
-        }
-        return SiteResponse::from($site, $siteNode, $this->persistenceManager);
+        return SiteResponse::from($site, $this->persistenceManager);
     }
 
     #[Operation(
@@ -186,7 +128,7 @@ final readonly class Sites
     public function update(
         Schema\SiteNodeName $siteNodeName,
         #[RequestBody(description: 'The properties to change')] SiteUpdate $patch,
-    ): SiteResponse|NotFoundResponse|UnprocessableContentResponse|ServerErrorResponse {
+    ): SiteResponse|NotFoundResponse|UnprocessableContentResponse {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
@@ -203,21 +145,7 @@ final readonly class Sites
             $site->setPrimaryDomain($primaryDomain);
         }
         $this->siteRepository->update($site);
-        // null if the account may read no site node, or the content repository can't be built or isn't set up (also
-        // Neos' migrations): sites and their domains are managed without it, e.g. before ./flow cr:setup
-        try {
-            $siteNode = $this->contentSubgraphs->findSiteNode($site, excludeDisabled: false);
-        } catch (InvalidConfigurationException | DBALException) {
-            $siteNode = null;
-        } catch (\RuntimeException $exception) {
-            // Neos' workspace metadata table is missing
-            if ($exception->getCode() !== self::WORKSPACE_METADATA_MISSING) {
-                $this->logger->error(sprintf('The site node of the site %s can\'t be read: %s', $site->getNodeName()->value, $exception->getMessage()), ['exception' => $exception]);
-                return ServerErrorResponse::because(sprintf('The site node of the site %s can\'t be read', $site->getNodeName()->value));
-            }
-            $siteNode = null;
-        }
-        return SiteResponse::from($site, $siteNode, $this->persistenceManager);
+        return SiteResponse::from($site, $this->persistenceManager);
     }
 
     #[Operation(

@@ -78,17 +78,6 @@ final readonly class ContentSubgraphs
     }
 
     /**
-     * The site node of the site in the live workspace and the site's default dimension space point, the one the
-     * frontend renders for its home page. Null if there is none or the account may not read it, see find()
-     */
-    public function findSiteNode(Model\Site $site, bool $excludeDisabled): ?Node
-    {
-        $configuration = $site->getConfiguration();
-        $subgraph = $this->find($configuration->contentRepositoryId, WorkspaceName::forLive(), $configuration->defaultDimensionSpacePoint, $excludeDisabled);
-        return $subgraph !== null ? $this->findSiteNodeIn($subgraph, $site) : null;
-    }
-
-    /**
      * The site node of the site in the subgraph, null if there is none or the subgraph is of another content
      * repository
      */
