@@ -8,7 +8,6 @@ use Neos\Api\Endpoint\Sites\Schema\Site;
 use Neos\Api\Endpoint\Sites\Schema\SiteList;
 use Neos\Api\Shared\Response\SuccessfulTrait;
 use Neos\Api\Shared\Schema\ListingMeta;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\Neos\Domain\Model;
 use Neos\JsonSchema\Schema;
@@ -31,11 +30,11 @@ final readonly class SiteListingResponse implements ApiResponse, ProvidesSchema
     /**
      * @param iterable<Model\Site> $sites
      */
-    public static function from(iterable $sites, PersistenceManagerInterface $persistenceManager): self
+    public static function from(iterable $sites): self
     {
-        $data = SiteList::from((static function () use ($sites, $persistenceManager) {
+        $data = SiteList::from((static function () use ($sites) {
             foreach ($sites as $site) {
-                yield Site::from($site, $persistenceManager);
+                yield Site::from($site);
             }
         })());
         return new self($data, new ListingMeta(count($data->sites)));

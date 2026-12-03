@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Sites\Response;
 
+use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
 use Neos\Api\Endpoint\Sites\Schema\Site;
 use Neos\Api\Shared\Response\SuccessfulTrait;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Neos\Domain\Model;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponse;
@@ -25,9 +25,9 @@ final readonly class SiteResponse implements ApiResponse
     ) {
     }
 
-    public static function from(Model\Site $site, PersistenceManagerInterface $persistenceManager): self
+    public static function from(Model\Site $site, ?NodeAggregateId $nodeAggregateId = null): self
     {
-        return new self(Site::from($site, $persistenceManager));
+        return new self(Site::from($site, $nodeAggregateId));
     }
 
     public static function bodyType(): TypeReference

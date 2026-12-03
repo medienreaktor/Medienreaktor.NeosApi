@@ -726,25 +726,21 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
-    public function getsTheSiteNodeOfASite(): void
+    public function getSiteGivesTheSiteNode(): void
     {
         $this->requireLiveWorkspaceAndAdministrator();
         $siteNodeId = $this->siteNodeId();
-        $token = $this->token('admin-machine', 'nodes.read');
 
-        // in live and the site's default dimension space point if omitted, as getNode with its id
-        $response = $this->get('/api/sites/nodes-test/node?include=children', $token);
+        // the entry point for getNode, in live and the site's default dimension space point if omitted
+        $response = $this->get(self::path($siteNodeId, []), $this->token('admin-machine', 'nodes.read'));
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        $siteNode = self::json($response);
-        self::assertSame([$siteNodeId, 'Neos.Demo:Document.Homepage', 'live', '{"language":"en_US"}'], [$siteNode['nodeAggregateId'], $siteNode['nodeType'], $siteNode['workspaceName'], $siteNode['dimensionSpacePoint']]);
-        self::assertIsArray($siteNode['children']);
-        $response = $this->get(self::path($siteNodeId, ['include' => 'children']), $token);
-        self::assertSame($siteNode, self::json($response));
+        self::assertSame(['Neos.Demo:Document.Homepage', 'live', '{"language":"en_US"}'], [self::json($response)['nodeType'], self::json($response)['workspaceName'], self::json($response)['dimensionSpacePoint']]);
 
-        self::assertSame(404, $this->get('/api/sites/unknown/node', $token)->getStatusCode());
-        self::assertSame(404, $this->get('/api/sites/nodes-test/node?workspaceName=unknown', $token)->getStatusCode());
-        self::assertSame(400, $this->get('/api/sites/nodes-test/node?dimensionSpacePoint=%7B%22language%22%3A%22xx%22%7D', $token)->getStatusCode());
-        self::assertSame(400, $this->get('/api/sites/nodes-test/node?include=unknown', $token)->getStatusCode());
+        // only getSite reads the content repository
+        $token = $this->token('admin-machine', 'sites.read');
+        self::assertSame([null], array_column(self::json($this->get('/api/sites', $token))['data'], 'nodeAggregateId'));
+        $response = $this->patch('/api/sites/nodes-test', $this->token('admin-machine', 'sites.update'), ['name' => 'Renamed']);
+        self::assertNull(self::json($response)['nodeAggregateId']);
     }
 
     #[Test]
@@ -1157,7 +1153,7 @@ class NodesTest extends ContentRepositoryTestCase
     {
         $response = $this->post('/api/sites', $this->token('admin-machine', 'sites.create'), ['packageKey' => 'Neos.Demo', 'name' => 'Nodes Test', 'nodeTypeName' => 'Neos.Demo:Document.Homepage', 'nodeName' => 'nodes-test']);
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
-        $response = $this->get('/api/sites/nodes-test/node', $this->token('admin-machine', 'nodes.read'));
+        $response = $this->get('/api/sites/nodes-test', $this->token('admin-machine', 'sites.read'));
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         $siteNodeId = self::json($response)['nodeAggregateId'];
         self::assertIsString($siteNodeId);

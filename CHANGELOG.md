@@ -7,22 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **`GET /api/sites/{siteNodeName}/node` (`getSiteNode`) reads the site node of a site**,
-  the entry point to its content, as `getNode` returns it: in `live` and the site's default
-  dimension space point unless `workspaceName` or `dimensionSpacePoint` is given, with
-  `include` and `hasChildrenOfNodeType` as for `getNode`. Scope `nodes.read`. A 404 if there
-  is no such site or no site node the account may read.
-
 ### Changed
 
-- **Breaking: a site no longer has `nodeAggregateId`.** `GET /api/sites`, `GET`, `POST` and
-  `PATCH /api/sites/{siteNodeName}` now answer from the sites and domains alone, without
-  reading the content repository: no site node lookup per site, no `null` for site nodes
-  the account may not read or a content repository that isn't set up, and no 500 for one
-  that can't be read. Clients that took the site node's id from a site read it with
-  `getSiteNode` instead.
+- **Breaking: only `GET /api/sites/{siteNodeName}` gives a site's `nodeAggregateId`.**
+  `GET /api/sites`, `POST` and `PATCH /api/sites/{siteNodeName}` answer from the sites and
+  domains alone, without reading the content repository, so `nodeAggregateId` is `null`
+  there. `getSite` reads the site node's aggregate in `live` as Neos' Sites module does, the
+  same in every dimension space point: `null` only if live has no site node (or doesn't
+  exist yet), no longer for site nodes the account may not read in the default dimension
+  space point.
+- **Breaking: domains are addressed by their host name.** `GET`, `PATCH` and `DELETE
+  /api/sites/{siteNodeName}/domains/{hostname}` replace `…/domains/{domainId}`, `Domain` no
+  longer has `id`, `PATCH /api/sites/{siteNodeName}` takes `primaryDomain` (a host name)
+  instead of `primaryDomainId`, and `createDomain`'s `Location` is `domains/{hostname}`. The
+  host name is unique across all sites in Neos and is matched case-insensitively, also when
+  checking for a domain with the same host name on create and change.
 
 ## [2.0.7] - 2026-11-26
 

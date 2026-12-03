@@ -6,7 +6,6 @@ namespace Neos\Api\Endpoint\Sites\Response;
 
 use Neos\Api\Endpoint\Sites\Schema\Domain;
 use Neos\Api\Shared\Response\CreatedTrait;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Neos\Domain\Model;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
@@ -23,9 +22,9 @@ final readonly class DomainCreatedResponse implements ApiResponseWithHeaders
     ) {
     }
 
-    public static function from(Model\Domain $domain, PersistenceManagerInterface $persistenceManager): self
+    public static function from(Model\Domain $domain): self
     {
-        return new self(Domain::from($domain, $persistenceManager));
+        return new self(Domain::from($domain));
     }
 
     public static function description(): string
@@ -50,7 +49,7 @@ final readonly class DomainCreatedResponse implements ApiResponseWithHeaders
 
     public function headers(): array
     {
-        // resolved against POST …/sites/{siteNodeName}/domains, this is …/domains/{domainId}
-        return ['Location' => 'domains/' . $this->domain->id->value];
+        // resolved against POST …/sites/{siteNodeName}/domains, this is …/domains/{hostname}
+        return ['Location' => 'domains/' . $this->domain->hostname->value];
     }
 }

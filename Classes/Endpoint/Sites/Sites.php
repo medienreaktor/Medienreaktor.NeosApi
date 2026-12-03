@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Sites;
 
+use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
 use Neos\Api\Endpoint\Sites\RequestBody\DomainCreate;
 use Neos\Api\Endpoint\Sites\RequestBody\DomainUpdate;
 use Neos\Api\Endpoint\Sites\RequestBody\SiteCreate;
@@ -19,9 +20,11 @@ use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Response\ConflictResponse;
 use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
+use Neos\ContentRepository\Core\Feature\Security\Exception\AccessDenied;
+use Neos\ContentRepository\Core\SharedModel\Exception\WorkspaceDoesNotExist;
+use Neos\ContentRepository\Core\SharedModel\Workspace\WorkspaceName;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\Flow\Package\PackageManager;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Neos\Domain\Model;
 use Neos\Neos\Domain\Repository\DomainRepository;
 use Neos\Neos\Domain\Repository\SiteRepository;
@@ -42,7 +45,6 @@ final readonly class Sites
         private SiteService $siteService,
         private PackageManager $packageManager,
         private ContentRepositoryRegistry $contentRepositoryRegistry,
-        private PersistenceManagerInterface $persistenceManager,
     ) {
     }
 
@@ -50,7 +52,7 @@ final readonly class Sites
         path: '/sites',
         method: 'GET',
         summary: 'List all sites',
-        description: 'All Neos sites, including the offline ones, ordered by name. GET /sites/{siteNodeName}/node reads a site\'s site node, the entry point to its content. defaultDimensionSpacePoint is the dimension space point the frontend renders the home page in.',
+        description: 'All Neos sites, including the offline ones. defaultDimensionSpacePoint is the dimension space point the frontend renders the home page in. nodeAggregateId is null here: getSite gives the site node.',
         operationId: 'listSites',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_READ],
@@ -58,7 +60,7 @@ final readonly class Sites
     )]
     public function list(): SiteListingResponse
     {
-        return SiteListingResponse::from($this->siteRepository->findAll(), $this->persistenceManager);
+        return SiteListingResponse::from($this->siteRepository->findAll());
     }
 
     #[Operation(
@@ -94,13 +96,14 @@ final readonly class Sites
             $nodeName->value,
             !($newSite->online ?? true),
         );
-        return SiteCreatedResponse::from($site, $this->persistenceManager);
+        return SiteCreatedResponse::from($site);
     }
 
     #[Operation(
         path: '/sites/{siteNodeName}',
         method: 'GET',
         summary: 'Get a site',
+        description: 'The site with nodeAggregateId, its site node in the live workspace: the entry point to its content for getNode and listNodes (filterByHierarchy[nodeAggregateId]) in the site\'s content repository (contentRepositoryId), with defaultDimensionSpacePoint as their dimensionSpacePoint for what the frontend renders. null if live has no site node.',
         operationId: 'getSite',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_READ],
@@ -112,7 +115,16 @@ final readonly class Sites
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
         }
-        return SiteResponse::from($site, $this->persistenceManager);
+        // the site node's aggregate in live, as Neos' Sites module finds it: the same ID in every dimension space point.
+        // None if live doesn't exist (the content repository isn't set up), the account may not read it or it has no site node
+        try {
+            $contentGraph = $this->contentRepositoryRegistry->get($site->getConfiguration()->contentRepositoryId)->getContentGraph(WorkspaceName::forLive());
+            $sitesNode = $contentGraph->findRootNodeAggregateByType(NodeTypeNameFactory::forSites());
+            $siteNode = $sitesNode !== null ? $contentGraph->findChildNodeAggregateByName($sitesNode->nodeAggregateId, $site->getNodeName()->toNodeName()) : null;
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            $siteNode = null;
+        }
+        return SiteResponse::from($site, $siteNode !== null ? NodeAggregateId::fromString($siteNode->nodeAggregateId->value) : null);
     }
 
     #[Operation(
@@ -134,10 +146,10 @@ final readonly class Sites
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
         }
         $primaryDomain = null;
-        if ($patch->primaryDomainId !== null) {
-            $primaryDomain = $this->domainRepository->findByIdentifier($patch->primaryDomainId->value);
-            if (!$primaryDomain instanceof Model\Domain || $primaryDomain->getSite() !== $site || !$primaryDomain->getActive()) {
-                return UnprocessableContentResponse::because(sprintf('The site has no active domain with the ID %s', $patch->primaryDomainId->value));
+        if ($patch->primaryDomain !== null) {
+            $primaryDomain = self::findDomainOfSite($site, $patch->primaryDomain);
+            if ($primaryDomain === null || !$primaryDomain->getActive()) {
+                return UnprocessableContentResponse::because(sprintf('The site has no active domain with the host name %s', $patch->primaryDomain->value));
             }
         }
         $patch->applyTo($site);
@@ -145,7 +157,7 @@ final readonly class Sites
             $site->setPrimaryDomain($primaryDomain);
         }
         $this->siteRepository->update($site);
-        return SiteResponse::from($site, $this->persistenceManager);
+        return SiteResponse::from($site);
     }
 
     #[Operation(
@@ -187,7 +199,7 @@ final readonly class Sites
         }
         // not findOneByHost(), which matches subdomains as well
         $query = $this->domainRepository->createQuery();
-        if ($query->matching($query->equals('hostname', $newDomain->hostname->value))->count() > 0) {
+        if ($query->matching($query->equals('hostname', $newDomain->hostname->value, false))->count() > 0) {
             return ConflictResponse::because(sprintf('There is a domain with the host name %s already', $newDomain->hostname->value));
         }
         $domain = new Model\Domain();
@@ -196,11 +208,11 @@ final readonly class Sites
         // the inverse side, which Site::getPrimaryDomain() falls back to
         $site->getDomains()->add($domain);
         $this->domainRepository->add($domain);
-        return DomainCreatedResponse::from($domain, $this->persistenceManager);
+        return DomainCreatedResponse::from($domain);
     }
 
     #[Operation(
-        path: '/sites/{siteNodeName}/domains/{domainId}',
+        path: '/sites/{siteNodeName}/domains/{hostname}',
         method: 'GET',
         summary: 'Get a domain of a site',
         operationId: 'getDomain',
@@ -208,21 +220,21 @@ final readonly class Sites
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_READ],
         ],
     )]
-    public function getDomain(Schema\SiteNodeName $siteNodeName, Schema\DomainId $domainId): DomainResponse|NotFoundResponse
+    public function getDomain(Schema\SiteNodeName $siteNodeName, Schema\Hostname $hostname): DomainResponse|NotFoundResponse
     {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
         }
-        $domain = $this->domainRepository->findByIdentifier($domainId->value);
-        if (!$domain instanceof Model\Domain || $domain->getSite() !== $site) {
-            return NotFoundResponse::because(sprintf('The site has no domain with the ID %s', $domainId->value));
+        $domain = self::findDomainOfSite($site, $hostname);
+        if ($domain === null) {
+            return NotFoundResponse::because(sprintf('The site has no domain with the host name %s', $hostname->value));
         }
-        return DomainResponse::from($domain, $this->persistenceManager);
+        return DomainResponse::from($domain);
     }
 
     #[Operation(
-        path: '/sites/{siteNodeName}/domains/{domainId}',
+        path: '/sites/{siteNodeName}/domains/{hostname}',
         method: 'PATCH',
         summary: 'Change a domain of a site',
         description: 'Changes the given properties and leaves the others as they are, scheme or port null removes it (the domain works with the request\'s then). Deactivating the primary domain unsets it, the site is linked with its first active domain then.',
@@ -233,7 +245,7 @@ final readonly class Sites
     )]
     public function updateDomain(
         Schema\SiteNodeName $siteNodeName,
-        Schema\DomainId $domainId,
+        Schema\Hostname $hostname,
         #[RequestBody(description: 'The properties to change')] DomainUpdate $patch,
         ServerRequestInterface $request,
     ): DomainResponse|NotFoundResponse|ConflictResponse {
@@ -241,14 +253,14 @@ final readonly class Sites
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
         }
-        $domain = $this->domainRepository->findByIdentifier($domainId->value);
-        if (!$domain instanceof Model\Domain || $domain->getSite() !== $site) {
-            return NotFoundResponse::because(sprintf('The site has no domain with the ID %s', $domainId->value));
+        $domain = self::findDomainOfSite($site, $hostname);
+        if ($domain === null) {
+            return NotFoundResponse::because(sprintf('The site has no domain with the host name %s', $hostname->value));
         }
-        if ($patch->hostname !== null && $patch->hostname->value !== $domain->getHostname()) {
-            // not findOneByHost(), which matches subdomains as well
+        if ($patch->hostname !== null && strcasecmp($patch->hostname->value, $domain->getHostname()) !== 0) {
+            // not findOneByHost(), which matches subdomains as well; host names are case-insensitive, so a change of case alone is no conflict
             $query = $this->domainRepository->createQuery();
-            if ($query->matching($query->equals('hostname', $patch->hostname->value))->count() > 0) {
+            if ($query->matching($query->equals('hostname', $patch->hostname->value, false))->count() > 0) {
                 return ConflictResponse::because(sprintf('There is a domain with the host name %s already', $patch->hostname->value));
             }
         }
@@ -266,11 +278,11 @@ final readonly class Sites
             $site->setPrimaryDomain(null);
             $this->siteRepository->update($site);
         }
-        return DomainResponse::from($domain, $this->persistenceManager);
+        return DomainResponse::from($domain);
     }
 
     #[Operation(
-        path: '/sites/{siteNodeName}/domains/{domainId}',
+        path: '/sites/{siteNodeName}/domains/{hostname}',
         method: 'DELETE',
         summary: 'Remove a domain from a site',
         description: 'If it was the primary domain, the site is linked with its first active domain.',
@@ -279,15 +291,15 @@ final readonly class Sites
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_UPDATE],
         ],
     )]
-    public function deleteDomain(Schema\SiteNodeName $siteNodeName, Schema\DomainId $domainId): ?NotFoundResponse
+    public function deleteDomain(Schema\SiteNodeName $siteNodeName, Schema\Hostname $hostname): ?NotFoundResponse
     {
         $site = $this->siteRepository->findOneByNodeName($siteNodeName->value);
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
         }
-        $domain = $this->domainRepository->findByIdentifier($domainId->value);
-        if (!$domain instanceof Model\Domain || $domain->getSite() !== $site) {
-            return NotFoundResponse::because(sprintf('The site has no domain with the ID %s', $domainId->value));
+        $domain = self::findDomainOfSite($site, $hostname);
+        if ($domain === null) {
+            return NotFoundResponse::because(sprintf('The site has no domain with the host name %s', $hostname->value));
         }
         if ($site->getPrimaryDomain(false) === $domain) {
             $site->setPrimaryDomain(null);
@@ -295,6 +307,20 @@ final readonly class Sites
         }
         $site->getDomains()->removeElement($domain);
         $this->domainRepository->remove($domain);
+        return null;
+    }
+
+    /**
+     * The domain of the site with the host name, which is unique across all sites (Neos' Domain has it as its identity)
+     * and case-insensitive, unlike the database's comparison on PostgreSQL
+     */
+    private static function findDomainOfSite(Model\Site $site, Schema\Hostname $hostname): ?Model\Domain
+    {
+        foreach ($site->getDomains() as $domain) {
+            if (strcasecmp($domain->getHostname(), $hostname->value) === 0) {
+                return $domain;
+            }
+        }
         return null;
     }
 }

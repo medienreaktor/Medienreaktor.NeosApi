@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Sites\Schema;
 
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Neos\Domain\Model;
@@ -30,11 +29,11 @@ final readonly class DomainList implements ProvidesSchema, \IteratorAggregate
     /**
      * @param iterable<Model\Domain> $domains
      */
-    public static function from(iterable $domains, PersistenceManagerInterface $persistenceManager): self
+    public static function from(iterable $domains): self
     {
         $items = [];
         foreach ($domains as $domain) {
-            $items[] = Domain::from($domain, $persistenceManager);
+            $items[] = Domain::from($domain);
         }
         return new self(...$items);
     }

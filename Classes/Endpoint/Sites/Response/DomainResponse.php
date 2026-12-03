@@ -6,7 +6,6 @@ namespace Neos\Api\Endpoint\Sites\Response;
 
 use Neos\Api\Endpoint\Sites\Schema\Domain;
 use Neos\Api\Shared\Response\SuccessfulTrait;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Neos\Domain\Model;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponse;
@@ -25,9 +24,9 @@ final readonly class DomainResponse implements ApiResponse
     ) {
     }
 
-    public static function from(Model\Domain $domain, PersistenceManagerInterface $persistenceManager): self
+    public static function from(Model\Domain $domain): self
     {
-        return new self(Domain::from($domain, $persistenceManager));
+        return new self(Domain::from($domain));
     }
 
     public static function bodyType(): TypeReference

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Sites\Schema;
 
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Neos\Domain\Model;
@@ -22,7 +21,6 @@ final readonly class Domain implements ProvidesSchema
      * @param string $url the domain as Neos writes it, [scheme://]hostname[:port], e.g. https://www.example.com, or example.com:8080 for a domain without a scheme (it works with the scheme of the request): a URL only if the domain has a scheme
      */
     public function __construct(
-        public DomainId $id,
         public Hostname $hostname,
         public ?UriScheme $scheme,
         public ?Port $port,
@@ -32,11 +30,10 @@ final readonly class Domain implements ProvidesSchema
     ) {
     }
 
-    public static function from(Model\Domain $domain, PersistenceManagerInterface $persistenceManager): self
+    public static function from(Model\Domain $domain): self
     {
         $site = $domain->getSite();
         return new self(
-            DomainId::fromString($persistenceManager->getIdentifierByObject($domain)),
             Hostname::fromString($domain->getHostname()),
             // Neos stores a domain without a scheme as null or as an empty string, the
             // backend's Sites module writes the latter. A scheme is case-insensitive

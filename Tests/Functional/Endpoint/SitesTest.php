@@ -15,14 +15,6 @@ use PHPUnit\Framework\Attributes\Test;
 
 class SitesTest extends ContentRepositoryTestCase
 {
-    private const string UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
-
-    private string $primaryDomainId;
-
-    private string $secondDomainId;
-
-    private string $otherSitesDomainId;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -35,10 +27,9 @@ class SitesTest extends ContentRepositoryTestCase
         $demo = $this->addSite('demo', 'Demo Site', Site::STATE_ONLINE);
         $primaryDomain = $this->addDomain($demo, 'www.example.com', 'https', null);
         $demo->setPrimaryDomain($primaryDomain);
-        $this->primaryDomainId = $this->persistenceManager->getIdentifierByObject($primaryDomain);
-        $this->secondDomainId = $this->persistenceManager->getIdentifierByObject($this->addDomain($demo, 'example.com', null, 8080));
+        $this->addDomain($demo, 'example.com', null, 8080);
         $other = $this->addSite('other', 'Another Site', Site::STATE_OFFLINE);
-        $this->otherSitesDomainId = $this->persistenceManager->getIdentifierByObject($this->addDomain($other, 'other.example.com', null, null));
+        $this->addDomain($other, 'other.example.com', null, null);
         $this->persistenceManager->persistAll();
         $this->persistenceManager->clearState();
     }
@@ -61,10 +52,11 @@ class SitesTest extends ContentRepositoryTestCase
             'contentRepositoryId' => 'default',
             'siteResourcesPackageKey' => 'Neos.Demo',
             'domains' => [
-                ['id' => $this->secondDomainId, 'hostname' => 'example.com', 'scheme' => null, 'port' => 8080, 'active' => true, 'isPrimary' => false, 'url' => 'example.com:8080'],
-                ['id' => $this->primaryDomainId, 'hostname' => 'www.example.com', 'scheme' => 'https', 'port' => null, 'active' => true, 'isPrimary' => true, 'url' => 'https://www.example.com'],
+                ['hostname' => 'example.com', 'scheme' => null, 'port' => 8080, 'active' => true, 'isPrimary' => false, 'url' => 'example.com:8080'],
+                ['hostname' => 'www.example.com', 'scheme' => 'https', 'port' => null, 'active' => true, 'isPrimary' => true, 'url' => 'https://www.example.com'],
             ],
             'primaryDomain' => 'https://www.example.com',
+            'nodeAggregateId' => null,
             'defaultDimensionSpacePoint' => '{"language":"en_US"}',
         ], $sites[1]);
         self::assertFalse($sites[0]['online']);
@@ -77,6 +69,8 @@ class SitesTest extends ContentRepositoryTestCase
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame(['Another Site', 'other.example.com'], [self::json($response)['name'], self::json($response)['primaryDomain']]);
+        // the site has no site node in live
+        self::assertNull(self::json($response)['nodeAggregateId']);
     }
 
     #[Test]
@@ -125,13 +119,13 @@ class SitesTest extends ContentRepositoryTestCase
         $token = $this->token('admin-machine', 'sites.update');
         self::assertSame(404, $this->patch('/api/sites/unknown', $token, ['name' => 'Nobody'])->getStatusCode());
         self::assertSame(404, $this->post('/api/sites/unknown/domains', $token, ['hostname' => 'new.example.com'])->getStatusCode());
-        self::assertSame(404, $this->patch('/api/sites/demo/domains/' . self::UNKNOWN_ID, $token, ['active' => false])->getStatusCode());
-        self::assertSame(404, $this->get('/api/sites/demo/domains/' . self::UNKNOWN_ID, $this->token('admin-machine', 'sites.read'))->getStatusCode());
-        self::assertSame(404, $this->get('/api/sites/demo/domains/' . $this->otherSitesDomainId, $this->token('admin-machine', 'sites.read'))->getStatusCode());
-        self::assertSame(404, $this->get('/api/sites/unknown/domains/' . $this->primaryDomainId, $this->token('admin-machine', 'sites.read'))->getStatusCode());
+        self::assertSame(404, $this->patch('/api/sites/demo/domains/unknown.example.com', $token, ['active' => false])->getStatusCode());
+        self::assertSame(404, $this->get('/api/sites/demo/domains/unknown.example.com', $this->token('admin-machine', 'sites.read'))->getStatusCode());
+        self::assertSame(404, $this->get('/api/sites/demo/domains/other.example.com', $this->token('admin-machine', 'sites.read'))->getStatusCode());
+        self::assertSame(404, $this->get('/api/sites/unknown/domains/www.example.com', $this->token('admin-machine', 'sites.read'))->getStatusCode());
         // a domain of another site isn't one of this site
-        self::assertSame(404, $this->patch('/api/sites/demo/domains/' . $this->otherSitesDomainId, $token, ['active' => false])->getStatusCode());
-        self::assertSame(404, $this->delete('/api/sites/demo/domains/' . $this->otherSitesDomainId, $token)->getStatusCode());
+        self::assertSame(404, $this->patch('/api/sites/demo/domains/other.example.com', $token, ['active' => false])->getStatusCode());
+        self::assertSame(404, $this->delete('/api/sites/demo/domains/other.example.com', $token)->getStatusCode());
         self::assertSame(404, $this->delete('/api/sites/unknown', $this->token('admin-machine', 'sites.delete'))->getStatusCode());
     }
 
@@ -139,7 +133,7 @@ class SitesTest extends ContentRepositoryTestCase
     public function rejectsInvalidPathParameters(): void
     {
         self::assertSame(400, $this->get('/api/sites/Not_A_Node_Name', $this->token('admin-machine', 'sites.read'))->getStatusCode());
-        self::assertSame(400, $this->delete('/api/sites/demo/domains/not-a-uuid', $this->token('admin-machine', 'sites.update'))->getStatusCode());
+        self::assertSame(400, $this->delete('/api/sites/demo/domains/not_a_hostname', $this->token('admin-machine', 'sites.update'))->getStatusCode());
     }
 
     #[Test]
@@ -148,7 +142,7 @@ class SitesTest extends ContentRepositoryTestCase
         $token = $this->token('editor-machine', 'sites.read');
         self::assertSame(200, $this->get('/api/sites', $token)->getStatusCode());
         self::assertSame(200, $this->get('/api/sites/demo', $token)->getStatusCode());
-        self::assertSame(200, $this->get('/api/sites/demo/domains/' . $this->primaryDomainId, $token)->getStatusCode());
+        self::assertSame(200, $this->get('/api/sites/demo/domains/www.example.com', $token)->getStatusCode());
     }
 
     #[Test]
@@ -159,8 +153,8 @@ class SitesTest extends ContentRepositoryTestCase
             ['sites.create', 'Neos.Api:Sites.Create', fn (string $token) => $this->post('/api/sites', $token, ['packageKey' => 'Neos.Demo', 'name' => 'New Site', 'nodeTypeName' => 'Neos.Demo:Document.Homepage'])],
             ['sites.update', 'Neos.Api:Sites.Update', fn (string $token) => $this->patch('/api/sites/demo', $token, ['name' => 'Evil'])],
             ['sites.update', 'Neos.Api:Sites.Update', fn (string $token) => $this->post('/api/sites/demo/domains', $token, ['hostname' => 'evil.example.com'])],
-            ['sites.update', 'Neos.Api:Sites.Update', fn (string $token) => $this->patch('/api/sites/demo/domains/' . $this->primaryDomainId, $token, ['active' => false])],
-            ['sites.update', 'Neos.Api:Sites.Update', fn (string $token) => $this->delete('/api/sites/demo/domains/' . $this->primaryDomainId, $token)],
+            ['sites.update', 'Neos.Api:Sites.Update', fn (string $token) => $this->patch('/api/sites/demo/domains/www.example.com', $token, ['active' => false])],
+            ['sites.update', 'Neos.Api:Sites.Update', fn (string $token) => $this->delete('/api/sites/demo/domains/www.example.com', $token)],
             ['sites.delete', 'Neos.Api:Sites.Delete', fn (string $token) => $this->delete('/api/sites/demo', $token)],
             ] as [$scope, $privilege, $request]
         ) {
@@ -186,7 +180,7 @@ class SitesTest extends ContentRepositoryTestCase
             self::assertStringContainsString($scope, self::json($response)['detail']);
         }
         self::assertSame(403, $this->get('/api/sites', $this->token('admin-machine', 'sites.update'))->getStatusCode());
-        self::assertSame(403, $this->get('/api/sites/demo/domains/' . $this->primaryDomainId, $this->token('admin-machine', 'sites.update'))->getStatusCode());
+        self::assertSame(403, $this->get('/api/sites/demo/domains/www.example.com', $this->token('admin-machine', 'sites.update'))->getStatusCode());
     }
 
     #[Test]
@@ -200,7 +194,7 @@ class SitesTest extends ContentRepositoryTestCase
     #[Test]
     public function administratorsChangeSites(): void
     {
-        $response = $this->patch('/api/sites/demo', $this->token('admin-machine', 'sites.update'), ['name' => 'Renamed Site', 'online' => false, 'primaryDomainId' => $this->secondDomainId]);
+        $response = $this->patch('/api/sites/demo', $this->token('admin-machine', 'sites.update'), ['name' => 'Renamed Site', 'online' => false, 'primaryDomain' => 'EXAMPLE.com']);
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         $site = self::json($response);
@@ -216,12 +210,12 @@ class SitesTest extends ContentRepositoryTestCase
     public function thePrimaryDomainIsAnActiveDomainOfTheSite(): void
     {
         $token = $this->token('admin-machine', 'sites.update');
-        self::assertSame(200, $this->patch('/api/sites/demo/domains/' . $this->secondDomainId, $token, ['active' => false])->getStatusCode());
+        self::assertSame(200, $this->patch('/api/sites/demo/domains/example.com', $token, ['active' => false])->getStatusCode());
 
-        foreach ([$this->otherSitesDomainId, $this->secondDomainId, self::UNKNOWN_ID] as $domainId) {
-            $response = $this->patch('/api/sites/demo', $token, ['primaryDomainId' => $domainId]);
+        foreach (['other.example.com', 'example.com', 'unknown.example.com'] as $hostname) {
+            $response = $this->patch('/api/sites/demo', $token, ['primaryDomain' => $hostname]);
 
-            self::assertSame(422, $response->getStatusCode(), $domainId . ': ' . $response->getBody());
+            self::assertSame(422, $response->getStatusCode(), $hostname . ': ' . $response->getBody());
         }
     }
 
@@ -229,7 +223,7 @@ class SitesTest extends ContentRepositoryTestCase
     public function rejectsInvalidSiteChanges(): void
     {
         $token = $this->token('admin-machine', 'sites.update');
-        foreach ([['name' => ''], ['name' => 'No <tags>'], ['online' => 'offline'], ['nodeName' => 'renamed'], ['primaryDomainId' => 'www.example.com']] as $body) {
+        foreach ([['name' => ''], ['name' => 'No <tags>'], ['online' => 'offline'], ['nodeName' => 'renamed'], ['primaryDomain' => 'https://www.example.com']] as $body) {
             $response = $this->patch('/api/sites/demo', $token, $body);
 
             self::assertSame(400, $response->getStatusCode(), json_encode($body) . ': ' . $response->getBody());
@@ -244,13 +238,13 @@ class SitesTest extends ContentRepositoryTestCase
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
         $domain = self::json($response);
         self::assertSame(['www.other.example.com', 'https', 8443, false, false, 'https://www.other.example.com:8443'], [$domain['hostname'], $domain['scheme'], $domain['port'], $domain['active'], $domain['isPrimary'], $domain['url']]);
-        self::assertSame('domains/' . $domain['id'], $response->getHeaderLine('Location'));
+        self::assertSame('domains/www.other.example.com', $response->getHeaderLine('Location'));
 
         $this->persistenceManager->clearState();
         $site = self::json($this->get('/api/sites/other', $this->token('admin-machine', 'sites.read')));
         self::assertSame(['other.example.com', 'www.other.example.com'], array_column($site['domains'], 'hostname'));
         self::assertSame($domain, $site['domains'][1]);
-        self::assertSame($domain, self::json($this->get('/api/sites/other/domains/' . $domain['id'], $this->token('admin-machine', 'sites.read'))));
+        self::assertSame($domain, self::json($this->get('/api/sites/other/domains/www.other.example.com', $this->token('admin-machine', 'sites.read'))));
     }
 
     #[Test]
@@ -265,10 +259,10 @@ class SitesTest extends ContentRepositoryTestCase
     #[Test]
     public function getsADomain(): void
     {
-        $response = $this->get('/api/sites/demo/domains/' . $this->primaryDomainId, $this->token('admin-machine', 'sites.read'));
+        $response = $this->get('/api/sites/demo/domains/www.example.com', $this->token('admin-machine', 'sites.read'));
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame(['id' => $this->primaryDomainId, 'hostname' => 'www.example.com', 'scheme' => 'https', 'port' => null, 'active' => true, 'isPrimary' => true, 'url' => 'https://www.example.com'], self::json($response));
+        self::assertSame(['hostname' => 'www.example.com', 'scheme' => 'https', 'port' => null, 'active' => true, 'isPrimary' => true, 'url' => 'https://www.example.com'], self::json($response));
     }
 
     #[Test]
@@ -280,9 +274,25 @@ class SitesTest extends ContentRepositoryTestCase
         self::assertSame(409, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
 
-        self::assertSame(409, $this->patch('/api/sites/demo/domains/' . $this->secondDomainId, $token, ['hostname' => 'other.example.com'])->getStatusCode());
-        // a domain keeps its own host name
-        self::assertSame(200, $this->patch('/api/sites/demo/domains/' . $this->secondDomainId, $token, ['hostname' => 'example.com'])->getStatusCode());
+        self::assertSame(409, $this->patch('/api/sites/demo/domains/example.com', $token, ['hostname' => 'other.example.com'])->getStatusCode());
+        // a domain keeps its own host name, and may change its case
+        self::assertSame(200, $this->patch('/api/sites/demo/domains/example.com', $token, ['hostname' => 'example.com'])->getStatusCode());
+        $response = $this->patch('/api/sites/demo/domains/example.com', $token, ['hostname' => 'Example.com']);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame('Example.com', self::json($response)['hostname']);
+        // host names are case-insensitive
+        self::assertSame(409, $this->post('/api/sites/other/domains', $token, ['hostname' => 'WWW.Example.com'])->getStatusCode());
+        self::assertSame(409, $this->patch('/api/sites/demo/domains/example.com', $token, ['hostname' => 'Other.Example.com'])->getStatusCode());
+    }
+
+    #[Test]
+    public function domainsAreFoundByTheirHostnameIgnoringCase(): void
+    {
+        $response = $this->get('/api/sites/demo/domains/WWW.Example.COM', $this->token('admin-machine', 'sites.read'));
+
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame('www.example.com', self::json($response)['hostname']);
+        self::assertSame(204, $this->delete('/api/sites/demo/domains/Example.com', $this->token('admin-machine', 'sites.update'))->getStatusCode());
     }
 
     #[Test]
@@ -299,10 +309,14 @@ class SitesTest extends ContentRepositoryTestCase
     #[Test]
     public function administratorsChangeDomains(): void
     {
-        $response = $this->patch('/api/sites/demo/domains/' . $this->secondDomainId, $this->token('admin-machine', 'sites.update'), ['hostname' => 'example.org', 'scheme' => 'http', 'port' => 8081]);
+        $response = $this->patch('/api/sites/demo/domains/example.com', $this->token('admin-machine', 'sites.update'), ['hostname' => 'example.org', 'scheme' => 'http', 'port' => 8081]);
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame([$this->secondDomainId, 'http://example.org:8081'], [self::json($response)['id'], self::json($response)['url']]);
+        self::assertSame('http://example.org:8081', self::json($response)['url']);
+        // the domain is found by its new host name, and no longer by the old one
+        $token = $this->token('admin-machine', 'sites.read');
+        self::assertSame(200, $this->get('/api/sites/demo/domains/example.org', $token)->getStatusCode());
+        self::assertSame(404, $this->get('/api/sites/demo/domains/example.com', $token)->getStatusCode());
     }
 
     #[Test]
@@ -311,16 +325,16 @@ class SitesTest extends ContentRepositoryTestCase
         $token = $this->token('admin-machine', 'sites.update');
 
         // left out, they stay
-        $response = $this->patch('/api/sites/demo/domains/' . $this->secondDomainId, $token, ['scheme' => 'https']);
+        $response = $this->patch('/api/sites/demo/domains/example.com', $token, ['scheme' => 'https']);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame(['https', 8080], [self::json($response)['scheme'], self::json($response)['port']]);
 
-        $response = $this->patch('/api/sites/demo/domains/' . $this->secondDomainId, $token, ['scheme' => null, 'port' => null]);
+        $response = $this->patch('/api/sites/demo/domains/example.com', $token, ['scheme' => null, 'port' => null]);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame([null, null, 'example.com'], [self::json($response)['scheme'], self::json($response)['port'], self::json($response)['url']]);
 
         $this->persistenceManager->clearState();
-        $domain = $this->objectManager->get(DomainRepository::class)->findByIdentifier($this->secondDomainId);
+        $domain = $this->findDomain('example.com');
         self::assertNotNull($domain);
         self::assertSame([null, null], [$domain->getScheme(), $domain->getPort()]);
     }
@@ -328,7 +342,7 @@ class SitesTest extends ContentRepositoryTestCase
     #[Test]
     public function deactivatingThePrimaryDomainUnsetsIt(): void
     {
-        $response = $this->patch('/api/sites/demo/domains/' . $this->primaryDomainId, $this->token('admin-machine', 'sites.update'), ['active' => false]);
+        $response = $this->patch('/api/sites/demo/domains/www.example.com', $this->token('admin-machine', 'sites.update'), ['active' => false]);
 
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame([false, false], [self::json($response)['active'], self::json($response)['isPrimary']]);
@@ -343,13 +357,13 @@ class SitesTest extends ContentRepositoryTestCase
     #[Test]
     public function removingThePrimaryDomainFallsBackToAnActiveOne(): void
     {
-        $response = $this->delete('/api/sites/demo/domains/' . $this->primaryDomainId, $this->token('admin-machine', 'sites.update'));
+        $response = $this->delete('/api/sites/demo/domains/www.example.com', $this->token('admin-machine', 'sites.update'));
 
         self::assertSame(204, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('', (string)$response->getBody());
 
         $this->persistenceManager->clearState();
-        self::assertNull($this->objectManager->get(DomainRepository::class)->findByIdentifier($this->primaryDomainId));
+        self::assertNull($this->findDomain('www.example.com'));
         $site = $this->objectManager->get(SiteRepository::class)->findOneByNodeName('demo');
         self::assertNotNull($site);
         self::assertNull($site->getPrimaryDomain(false));
@@ -382,7 +396,7 @@ class SitesTest extends ContentRepositoryTestCase
         self::assertSame(204, $response->getStatusCode(), (string)$response->getBody());
         $this->persistenceManager->clearState();
         self::assertNull($this->objectManager->get(SiteRepository::class)->findOneByNodeName('demo'));
-        self::assertNull($this->objectManager->get(DomainRepository::class)->findByIdentifier($this->primaryDomainId));
+        self::assertNull($this->findDomain('www.example.com'));
     }
 
     #[Test]
@@ -462,26 +476,28 @@ class SitesTest extends ContentRepositoryTestCase
             $document['paths']['/sites/{siteNodeName}']['patch']['operationId'],
             $document['paths']['/sites/{siteNodeName}']['delete']['operationId'],
             $document['paths']['/sites/{siteNodeName}/domains']['post']['operationId'],
-            $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['get']['operationId'],
-            $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['patch']['operationId'],
-            $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['delete']['operationId'],
+            $document['paths']['/sites/{siteNodeName}/domains/{hostname}']['get']['operationId'],
+            $document['paths']['/sites/{siteNodeName}/domains/{hostname}']['patch']['operationId'],
+            $document['paths']['/sites/{siteNodeName}/domains/{hostname}']['delete']['operationId'],
         ]);
         self::assertArrayNotHasKey('/sites/options', $document['paths']);
         self::assertSame('#/components/schemas/Domain', $document['paths']['/sites/{siteNodeName}/domains']['post']['responses'][201]['content']['application/json']['schema']['$ref']);
         self::assertArrayHasKey('Location', $document['paths']['/sites/{siteNodeName}/domains']['post']['responses'][201]['headers']);
-        self::assertSame('#/components/schemas/Domain', $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['patch']['responses'][200]['content']['application/json']['schema']['$ref']);
+        self::assertSame('#/components/schemas/Domain', $document['paths']['/sites/{siteNodeName}/domains/{hostname}']['patch']['responses'][200]['content']['application/json']['schema']['$ref']);
         // no 204 yet: neos/openapi reads NotFoundResponse|null as a nullable NotFoundResponse, not as a union with null
-        self::assertArrayHasKey(404, $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['delete']['responses']);
-        self::assertSame([['oauth2' => ['sites.read']]], $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['get']['security']);
+        self::assertArrayHasKey(404, $document['paths']['/sites/{siteNodeName}/domains/{hostname}']['delete']['responses']);
+        self::assertSame([['oauth2' => ['sites.read']]], $document['paths']['/sites/{siteNodeName}/domains/{hostname}']['get']['security']);
         self::assertSame([['oauth2' => ['sites.read']]], $document['paths']['/sites']['get']['security']);
-        self::assertSame([['oauth2' => ['sites.update']]], $document['paths']['/sites/{siteNodeName}/domains/{domainId}']['delete']['security']);
+        self::assertSame([['oauth2' => ['sites.update']]], $document['paths']['/sites/{siteNodeName}/domains/{hostname}']['delete']['security']);
         self::assertSame([['oauth2' => ['sites.delete']]], $document['paths']['/sites/{siteNodeName}']['delete']['security']);
         self::assertEqualsCanonicalizing([201, 400, 401, 409, 422], array_keys($document['paths']['/sites']['post']['responses']));
-        self::assertArrayNotHasKey('nodeAggregateId', $document['components']['schemas']['Site']['properties']);
-        // the site node is read separately, with the nodes' scope
-        self::assertSame('getSiteNode', $document['paths']['/sites/{siteNodeName}/node']['get']['operationId']);
-        self::assertSame([['oauth2' => ['nodes.read']]], $document['paths']['/sites/{siteNodeName}/node']['get']['security']);
-        self::assertSame('#/components/schemas/Node', $document['paths']['/sites/{siteNodeName}/node']['get']['responses'][200]['content']['application/json']['schema']['$ref']);
+        // a domain is addressed by its host name, it has no ID
+        self::assertArrayNotHasKey('id', $document['components']['schemas']['Domain']['properties']);
+        self::assertArrayNotHasKey('DomainId', $document['components']['schemas']);
+        self::assertArrayHasKey('primaryDomain', $document['components']['schemas']['SiteUpdate']['properties']);
+        // getSite gives the site node, there is no operation of its own for it
+        self::assertArrayHasKey('nodeAggregateId', $document['components']['schemas']['Site']['properties']);
+        self::assertArrayNotHasKey('/sites/{siteNodeName}/node', $document['paths']);
         self::assertArrayHasKey('Location', $document['paths']['/sites']['post']['responses'][201]['headers']);
         self::assertSame('boolean', $document['components']['schemas']['Site']['properties']['online']['type']);
         self::assertArrayHasKey('SiteUpdate', $document['components']['schemas']);
@@ -496,6 +512,13 @@ class SitesTest extends ContentRepositoryTestCase
         $site->setSiteResourcesPackageKey('Neos.Demo');
         $this->objectManager->get(SiteRepository::class)->add($site);
         return $site;
+    }
+
+    private function findDomain(string $hostname): ?Domain
+    {
+        $query = $this->objectManager->get(DomainRepository::class)->createQuery();
+        $domain = $query->matching($query->equals('hostname', $hostname))->execute()->getFirst();
+        return $domain instanceof Domain ? $domain : null;
     }
 
     private function addDomain(Site $site, string $hostname, ?string $scheme, ?int $port): Domain

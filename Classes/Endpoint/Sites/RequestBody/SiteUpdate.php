@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Sites\RequestBody;
 
-use Neos\Api\Endpoint\Sites\Schema\DomainId;
+use Neos\Api\Endpoint\Sites\Schema\Hostname;
 use Neos\Api\Endpoint\Sites\Schema\SiteName;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
@@ -17,12 +17,12 @@ use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 final readonly class SiteUpdate implements ProvidesSchema
 {
     /**
-     * @param DomainId|null $primaryDomainId an active domain of the site to become its primary domain
+     * @param Hostname|null $primaryDomain the host name of an active domain of the site to become its primary domain, matched case-insensitively
      */
     public function __construct(
         public ?SiteName $name = null,
         public ?bool $online = null,
-        public ?DomainId $primaryDomainId = null,
+        public ?Hostname $primaryDomain = null,
     ) {
     }
 
