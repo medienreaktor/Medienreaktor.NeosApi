@@ -197,9 +197,8 @@ final readonly class Sites
         if ($site === null) {
             return NotFoundResponse::because(sprintf('There is no site with the node name %s', $siteNodeName->value));
         }
-        // not findOneByHost(), which matches subdomains as well
-        $query = $this->domainRepository->createQuery();
-        if ($query->matching($query->equals('hostname', $newDomain->hostname->value))->count() > 0) {
+        // findOneByHost() falls back to a parent domain, an exact match comes first
+        if ($this->domainRepository->findOneByHost($newDomain->hostname->value)?->getHostname() === $newDomain->hostname->value) {
             return ConflictResponse::because(sprintf('There is a domain with the host name %s already', $newDomain->hostname->value));
         }
         $domain = new Model\Domain();
@@ -258,9 +257,7 @@ final readonly class Sites
             return NotFoundResponse::because(sprintf('The site has no domain with the host name %s', $hostname->value));
         }
         if ($patch->hostname !== null && $patch->hostname->value !== $domain->getHostname()) {
-            // not findOneByHost(), which matches subdomains as well
-            $query = $this->domainRepository->createQuery();
-            if ($query->matching($query->equals('hostname', $patch->hostname->value))->count() > 0) {
+            if ($this->domainRepository->findOneByHost($patch->hostname->value)?->getHostname() === $patch->hostname->value) {
                 return ConflictResponse::because(sprintf('There is a domain with the host name %s already', $patch->hostname->value));
             }
         }
