@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A content element inside a collection that renders its items without `Neos.Neos:ContentCase`
+  is rendered again after a change.** `fusionPathHtml` rendered an element's path from the
+  last `Neos.Neos:ContentCase` in it. Inside an element, a collection may render its items
+  with a case of its own, e.g. the action previews of a Sitegeist.PaperTiger form: the last
+  content case was then the form's, and it tried to render the action's node as a content
+  element, which has no Fusion prototype (`Sitegeist.PaperTiger:Action.Email` cannot be
+  rendered). The path is now rendered from its last collection item (`itemRenderer`, with
+  or without its prototype), which is the content case where there is one.
+
 ### Changed
 
 - The Composer package leaves out the tests, the configuration only they read, the

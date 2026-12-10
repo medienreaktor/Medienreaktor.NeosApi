@@ -17,11 +17,14 @@ use Neos\Neos\Domain\Model\RenderingMode;
  * rendering mode's own one, e.g. rawContent), without __meta, and only in a rendering mode other than frontend, which
  * are the ones with these attributes and need Neos.Neos:Backend.GeneralAccess (checked by renderView)
  *
- * A path that ends in or passes through the element a Neos.Neos:ContentCase chose is rendered from the last (innermost)
- * case, so everything below it is resolved again for the node as it is now: a change that makes the case choose
- * another element shows, and so does one that changes what the element renders below it (e.g. a renderer picked from
- * a property). The Neos UI's RenderedNodeDomAddress::getFusionPathForContentRendering() only cuts a matcher and element
- * at the end. Paths without a case, e.g. a tethered content collection's at a named path, render as given
+ * A path that ends in or passes through the item of a collection (its itemRenderer, usually a Neos.Neos:ContentCase)
+ * is rendered from the last (innermost) item, so everything below it is resolved again for the node as it is now: a
+ * change that makes the case choose another element shows, and so does one that changes what the element renders below
+ * it (e.g. a renderer picked from a property). The last item, not the last Neos.Neos:ContentCase: a collection inside
+ * an element may render its items with a case of its own (e.g. Sitegeist.PaperTiger's action previews), and the last
+ * content case would then be the element's, which cannot render the node of the item. The Neos UI's
+ * RenderedNodeDomAddress::getFusionPathForContentRendering() only cuts a matcher and element at the end. Paths without
+ * an item, e.g. a tethered content collection's at a named path, render as given
  *
  * @internal the implementation of Neos.Api:FusionPath
  */
@@ -33,9 +36,10 @@ class FusionPathImplementation extends AbstractFusionObject
     private const string PATTERN = '#^[a-zA-Z0-9_/<>.:@\\\\-]+$#';
 
     /**
-     * The content case of a content collection, whose element paths start below it
+     * The item of a collection (Neos.Fusion:Loop, Neos.Neos:ContentCollectionRenderer), whose element paths start below
+     * it, with or without its prototype
      */
-    private const string CONTENT_CASE = '/itemRenderer<Neos.Neos:ContentCase>';
+    private const string ITEM = '#^itemRenderer(<[^<>]*>)?$#';
 
     /**
      * Where Neos' FusionView starts rendering a page
@@ -58,7 +62,7 @@ class FusionPathImplementation extends AbstractFusionObject
         if (!self::isContentPath($path, $renderingMode)) {
             throw new InvalidViewArgument(sprintf('The Fusion path %s is no path of content on the page, it must start at %s', $path, implode(' or ', self::pagePaths($renderingMode))), 1791802335);
         }
-        $path = self::fromContentCase($path);
+        $path = self::fromLastItem($path);
         if (!$this->runtime->canRender($path)) {
             throw new InvalidViewArgument(sprintf('There is nothing to render at the Fusion path %s', $path), 1791802333);
         }
@@ -66,12 +70,17 @@ class FusionPathImplementation extends AbstractFusionObject
     }
 
     /**
-     * The path up to its last content case, if there is anything below it, else the path
+     * The path up to its last collection item, if there is anything below it, else the path
      */
-    private static function fromContentCase(string $path): string
+    private static function fromLastItem(string $path): string
     {
-        $position = strrpos($path, self::CONTENT_CASE . '/');
-        return $position !== false ? substr($path, 0, $position + strlen(self::CONTENT_CASE)) : $path;
+        $segments = explode('/', $path);
+        for ($index = count($segments) - 1; $index >= 0; $index--) {
+            if (preg_match(self::ITEM, $segments[$index])) {
+                return implode('/', array_slice($segments, 0, $index + 1));
+            }
+        }
+        return $path;
     }
 
     /**

@@ -38,6 +38,12 @@ class FusionPathTest extends FunctionalTestCase
                 }
             }
         }
+        prototype(Vendor.Site:Form.Actions) < prototype(Neos.Fusion:Join) {
+            itemRenderer = Vendor.Site:Action.Preview
+        }
+        prototype(Vendor.Site:Action.Preview) < prototype(Neos.Fusion:Component) {
+            renderer = ${'the action preview for ' + node}
+        }
         rawContent = Neos.Fusion:Join {
             main = Neos.Fusion:Value {
                 value = 'the raw element'
@@ -79,6 +85,19 @@ class FusionPathTest extends FunctionalTestCase
         // an element in a collection of an element: from the inner case, the last one, by its prototype
         $inner = $case . '/default<Neos.Fusion:Matcher>/element<Vendor.Site:Box>/column<Neos.Neos:ContentCollection>/itemRenderer<Neos.Neos:ContentCase>';
         self::assertSame('the case for text', $this->renderFusionPath($inner . '/default<Neos.Fusion:Matcher>/element<Vendor.Site:Inner>', $inPlace, ['node' => 'text']));
+    }
+
+    #[Test]
+    public function rendersItemsOfCollectionsWithoutAContentCaseFromTheirItem(): void
+    {
+        $inPlace = self::renderingMode('inPlace', '');
+        // a collection inside an element that renders its items with a case of its own, e.g. the action previews of a
+        // form: the element's content case cannot render the item's node, the item can
+        $item = 'root<Neos.Fusion:Join>/content<Neos.Fusion:Join>/itemRenderer<Neos.Neos:ContentCase>/default<Neos.Fusion:Matcher>/element<Vendor.Site:Form>/renderer<Neos.Fusion:Join>/actions<Vendor.Site:Form.Actions>/itemRenderer';
+
+        self::assertSame('the action preview for email', $this->renderFusionPath($item, $inPlace, ['node' => 'email']));
+        // and what the item rendered below it is chosen again
+        self::assertSame('the action preview for email', $this->renderFusionPath($item . '<Vendor.Site:Action.Preview>/renderer<Neos.Fusion:Value>', $inPlace, ['node' => 'email']));
     }
 
     #[Test]
