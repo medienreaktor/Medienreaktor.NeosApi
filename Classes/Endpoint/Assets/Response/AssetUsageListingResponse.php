@@ -8,10 +8,14 @@ use Neos\Api\Endpoint\Assets\Schema\AssetUsage;
 use Neos\Api\Endpoint\Assets\Schema\AssetUsageList;
 use Neos\Api\Endpoint\Assets\Schema\AssetUsageListingMeta;
 use Neos\Api\Endpoint\Nodes\Schema\Node;
-use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
 use Neos\Api\Shared\Response\SuccessfulTrait;
+use Neos\ContentRepository\Core\Feature\Security\Exception\AccessDenied;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindClosestNodeFilter;
+use Neos\ContentRepository\Core\SharedModel\Exception\WorkspaceDoesNotExist;
+use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
+use Neos\ContentRepositoryRegistry\Exception\ContentRepositoryNotFoundException;
+use Neos\ContentRepositoryRegistry\Exception\InvalidConfigurationException;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Media\Domain\Model\Dto\UsageReference;
@@ -40,7 +44,7 @@ final readonly class AssetUsageListingResponse implements ApiResponse, ProvidesS
      *
      * @param iterable<UsageReference> $references
      */
-    public static function from(iterable $references, ContentSubgraphs $contentSubgraphs, NodeSerializer $nodeSerializer): self
+    public static function from(iterable $references, ContentRepositoryRegistry $contentRepositoryRegistry, NodeSerializer $nodeSerializer): self
     {
         $usages = [];
         $inaccessible = 0;
@@ -49,14 +53,15 @@ final readonly class AssetUsageListingResponse implements ApiResponse, ProvidesS
                 $inaccessible++;
                 continue;
             }
-            $subgraph = $contentSubgraphs->find(
-                $reference->getContentRepositoryId(),
-                $reference->getWorkspaceName(),
-                $reference->getOriginDimensionSpacePoint()->toDimensionSpacePoint(),
-                excludeDisabled: false,
-            );
-            $node = $subgraph?->findNodeById($reference->getNodeAggregateId());
-            if ($subgraph === null || $node === null) {
+            // as the account sees it, a usage in a content repository or workspace it can't read is only counted
+            try {
+                $subgraph = $contentRepositoryRegistry->get($reference->getContentRepositoryId())->getContentSubgraph($reference->getWorkspaceName(), $reference->getOriginDimensionSpacePoint()->toDimensionSpacePoint());
+            } catch (ContentRepositoryNotFoundException | InvalidConfigurationException | WorkspaceDoesNotExist | AccessDenied) {
+                $inaccessible++;
+                continue;
+            }
+            $node = $subgraph->findNodeById($reference->getNodeAggregateId());
+            if ($node === null) {
                 $inaccessible++;
                 continue;
             }
