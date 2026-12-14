@@ -4,13 +4,11 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Assets\Domain;
 
-use Neos\Api\Endpoint\AssetCollections\Domain\AssetCollectionResolver;
 use Neos\Api\Endpoint\AssetCollections\Schema\AssetCollectionId;
 use Neos\Api\Endpoint\Assets\Schema\AssetType;
-use Neos\Api\Endpoint\AssetTags\Domain\AssetTagResolver;
 use Neos\Api\Endpoint\AssetTags\Schema\AssetTagId;
 use Neos\Api\Shared\Parameter\Sort;
-use Neos\Api\Shared\Response\BadRequestResponse;
+use Neos\Media\Domain\Model;
 use Neos\Media\Domain\Model\AssetSource\AssetProxyQueryResultInterface;
 use Neos\Media\Domain\Model\AssetSource\AssetProxyRepositoryInterface;
 use Neos\Media\Domain\Model\AssetSource\SupportsCollectionsInterface;
@@ -20,34 +18,30 @@ use Neos\Media\Domain\Model\AssetSource\SupportsTaggingInterface;
 /**
  * The query of listAssets in the asset sources' terms: the filters, search and sort of the request as the filters,
  * finder and orderings of the source's asset proxy repository. The repositories have one finder each (all, search
- * term, tag, untagged), so only one of search, filterByTag and filterByUntagged can be given
+ * term, tag, untagged), so only one of search, filterByTag and filterByUntagged can be given (combinesFinders())
+ *
+ * What is wrong with the request it tells as data, the endpoint answers it
  */
 final readonly class AssetQuery
 {
     /**
      * The sort fields → the properties the asset sources sort by, as the Neos media browser does
      */
-    private const array SORT_FIELDS = [
+    public const array SORT_FIELDS = [
         'name' => 'resource.filename',
         'lastModified' => 'lastModified',
     ];
 
-    /**
-     * @param array<string, string> $orderings property → SupportsSortingInterface::ORDER_*, [] for the default
-     */
     private function __construct(
         private ?AssetType $assetType,
         private ?AssetCollectionId $collectionId,
         private ?AssetTagId $tagId,
         private bool $untagged,
         private ?string $search,
-        private array $orderings,
+        private ?Sort $sort,
     ) {
     }
 
-    /**
-     * The query, a 400 if more than one of search, filterByTag and filterByUntagged are given or the sort is invalid
-     */
     public static function create(
         ?AssetType $assetType,
         ?AssetCollectionId $collectionId,
@@ -55,57 +49,57 @@ final readonly class AssetQuery
         bool $untagged,
         ?string $search,
         ?Sort $sort,
-    ): self|BadRequestResponse {
-        $search = $search !== null && trim($search) !== '' ? $search : null;
-        if (count(array_filter([$search !== null, $tagId !== null, $untagged])) > 1) {
-            return BadRequestResponse::because('search, filterByTag and filterByUntagged can\'t be combined');
-        }
-        $orderings = [];
-        foreach ($sort?->fields() ?? [] as ['field' => $field, 'descending' => $descending]) {
-            if (!isset(self::SORT_FIELDS[$field])) {
-                return BadRequestResponse::because(sprintf('The assets can\'t be sorted by %s, only by %s', $field, implode(', ', array_keys(self::SORT_FIELDS))));
-            }
-            $orderings[self::SORT_FIELDS[$field]] = $descending ? SupportsSortingInterface::ORDER_DESCENDING : SupportsSortingInterface::ORDER_ASCENDING;
-        }
-        return new self($assetType, $collectionId, $tagId, $untagged, $search, $orderings);
+    ): self {
+        return new self($assetType, $collectionId, $tagId, $untagged, $search !== null && trim($search) !== '' ? $search : null, $sort);
     }
 
     /**
-     * The matching assets of the source's repository (fresh from AssetSourceFinder::repository()), a 400 for a filter
-     * or sort the source doesn't support and for an unknown tag or collection
+     * Whether more than one of search, filterByTag and filterByUntagged are given
      */
-    public function find(
-        string $assetSourceId,
-        AssetProxyRepositoryInterface $repository,
-        AssetTagResolver $assetTagResolver,
-        AssetCollectionResolver $assetCollectionResolver,
-    ): AssetProxyQueryResultInterface|BadRequestResponse {
-        if (($this->tagId !== null || $this->untagged) && !$repository instanceof SupportsTaggingInterface) {
-            return BadRequestResponse::because(sprintf('The asset source %s doesn\'t support tags', $assetSourceId));
-        }
-        if ($this->collectionId !== null && !$repository instanceof SupportsCollectionsInterface) {
-            return BadRequestResponse::because(sprintf('The asset source %s doesn\'t support collections', $assetSourceId));
-        }
-        if ($this->orderings !== [] && !$repository instanceof SupportsSortingInterface) {
-            return BadRequestResponse::because(sprintf('The asset source %s doesn\'t support sorting', $assetSourceId));
-        }
-        $tag = $this->tagId !== null ? $assetTagResolver->resolveFilter($this->tagId) : null;
-        if ($tag instanceof BadRequestResponse) {
-            return $tag;
-        }
-        $collection = $this->collectionId !== null ? $assetCollectionResolver->resolveFilter($this->collectionId) : null;
-        if ($collection instanceof BadRequestResponse) {
-            return $collection;
-        }
+    public function combinesFinders(): bool
+    {
+        return count(array_filter([$this->search !== null, $this->tagId !== null, $this->untagged])) > 1;
+    }
 
-        if ($this->assetType !== null) {
-            $repository->filterByType($this->assetType->toAssetTypeFilter());
-        }
-        if ($collection !== null) {
+    /**
+     * The fields of sort the assets can't be sorted by, see SORT_FIELDS
+     *
+     * @return list<string>
+     */
+    public function unsupportedSortFields(): array
+    {
+        return array_values(array_diff(array_column($this->sort?->fields() ?? [], 'field'), array_keys(self::SORT_FIELDS)));
+    }
+
+    /**
+     * What the source's repository doesn't support of the query: tags, collections or sorting, null if nothing
+     */
+    public function unsupportedBy(AssetProxyRepositoryInterface $repository): ?string
+    {
+        return match (true) {
+            ($this->tagId !== null || $this->untagged) && !$repository instanceof SupportsTaggingInterface => 'tags',
+            $this->collectionId !== null && !$repository instanceof SupportsCollectionsInterface => 'collections',
+            $this->sort !== null && !$repository instanceof SupportsSortingInterface => 'sorting',
+            default => null,
+        };
+    }
+
+    /**
+     * The matching assets of the source's repository, with the tag and collection the endpoint looked up. Sets every
+     * filter of the repository, which the source keeps with them: the endpoint resets them after reading
+     */
+    public function find(AssetProxyRepositoryInterface $repository, ?Model\Tag $tag, ?Model\AssetCollection $collection): AssetProxyQueryResultInterface
+    {
+        $repository->filterByType($this->assetType?->toAssetTypeFilter());
+        if ($repository instanceof SupportsCollectionsInterface) {
             $repository->filterByCollection($collection);
         }
         if ($repository instanceof SupportsSortingInterface) {
-            $repository->orderBy($this->orderings ?: [self::SORT_FIELDS['lastModified'] => SupportsSortingInterface::ORDER_DESCENDING]);
+            $orderings = [];
+            foreach ($this->sort?->fields() ?? [] as ['field' => $field, 'descending' => $descending]) {
+                $orderings[self::SORT_FIELDS[$field]] = $descending ? SupportsSortingInterface::ORDER_DESCENDING : SupportsSortingInterface::ORDER_ASCENDING;
+            }
+            $repository->orderBy($orderings ?: [self::SORT_FIELDS['lastModified'] => SupportsSortingInterface::ORDER_DESCENDING]);
         }
         return match (true) {
             $tag !== null => $repository->findByTag($tag),

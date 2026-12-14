@@ -8,7 +8,9 @@ use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
 use Neos\JsonSchema\Support\StringFormat;
+use Neos\Media\Domain\Model;
 use Neos\Schematic\Schematic;
+use Neos\Utility\ObjectAccess;
 
 final readonly class AssetCollectionId implements ProvidesSchema
 {
@@ -20,6 +22,18 @@ final readonly class AssetCollectionId implements ProvidesSchema
     public static function fromString(string $value): self
     {
         return Schematic::instantiate(self::class, $value)->valueOrThrow();
+    }
+
+    /**
+     * The collection's persistence identifier, read as Flow's PersistenceManager::getIdentifierByObject() does
+     */
+    public static function fromAssetCollection(Model\AssetCollection $assetCollection): self
+    {
+        $identifier = ObjectAccess::getProperty($assetCollection, 'Persistence_Object_Identifier', true);
+        if (!is_string($identifier)) {
+            throw new \RuntimeException('The asset collection has no persistence identifier', 1797235201);
+        }
+        return self::fromString($identifier);
     }
 
     public static function schema(): Schema

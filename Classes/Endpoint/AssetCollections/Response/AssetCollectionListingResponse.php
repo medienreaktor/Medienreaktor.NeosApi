@@ -7,11 +7,9 @@ namespace Neos\Api\Endpoint\AssetCollections\Response;
 use Neos\Api\Endpoint\AssetCollections\Schema\AssetCollectionList;
 use Neos\Api\Shared\Response\SuccessfulTrait;
 use Neos\Api\Shared\Schema\ListingMeta;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Media\Domain\Model;
-use Neos\Media\Domain\Repository\AssetRepository;
 use Neos\OpenApi\Response\ApiResponse;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
@@ -31,9 +29,9 @@ final readonly class AssetCollectionListingResponse implements ApiResponse, Prov
     /**
      * @param iterable<Model\AssetCollection> $assetCollections
      */
-    public static function from(iterable $assetCollections, PersistenceManagerInterface $persistenceManager, AssetRepository $assetRepository): self
+    public static function from(iterable $assetCollections): self
     {
-        $data = AssetCollectionList::from($assetCollections, $persistenceManager, $assetRepository);
+        $data = AssetCollectionList::from($assetCollections);
         return new self($data, new ListingMeta(count($data->assetCollections)));
     }
 

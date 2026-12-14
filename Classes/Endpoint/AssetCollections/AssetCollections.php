@@ -15,7 +15,6 @@ use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Media\Domain\Model;
 use Neos\Media\Domain\Repository\AssetCollectionRepository;
-use Neos\Media\Domain\Repository\AssetRepository;
 use Neos\Neos\Domain\Model\Site;
 use Neos\Neos\Domain\Repository\SiteRepository;
 use Neos\OpenApi\Attributes\Operation;
@@ -28,7 +27,6 @@ final readonly class AssetCollections
 {
     public function __construct(
         private AssetCollectionRepository $assetCollectionRepository,
-        private AssetRepository $assetRepository,
         private SiteRepository $siteRepository,
         private PersistenceManagerInterface $persistenceManager,
     ) {
@@ -48,7 +46,7 @@ final readonly class AssetCollections
     {
         /** @var iterable<Model\AssetCollection> $assetCollections */
         $assetCollections = $this->assetCollectionRepository->findAll();
-        return AssetCollectionListingResponse::from($assetCollections, $this->persistenceManager, $this->assetRepository);
+        return AssetCollectionListingResponse::from($assetCollections);
     }
 
     #[Operation(
@@ -66,7 +64,7 @@ final readonly class AssetCollections
         $assetCollection = new Model\AssetCollection($newAssetCollection->title->value);
         $this->assetCollectionRepository->add($assetCollection);
         $this->persistenceManager->persistAll();
-        return AssetCollectionCreatedResponse::from($assetCollection, $this->persistenceManager, $this->assetRepository);
+        return AssetCollectionCreatedResponse::from($assetCollection);
     }
 
     #[Operation(
@@ -84,7 +82,7 @@ final readonly class AssetCollections
         if (!$assetCollection instanceof Model\AssetCollection) {
             return NotFoundResponse::because(sprintf('There is no asset collection with the ID %s', $assetCollectionId->value));
         }
-        return AssetCollectionResponse::from($assetCollection, $this->persistenceManager, $this->assetRepository);
+        return AssetCollectionResponse::from($assetCollection);
     }
 
     #[Operation(
@@ -108,7 +106,7 @@ final readonly class AssetCollections
         $patch->applyTo($assetCollection);
         $this->assetCollectionRepository->update($assetCollection);
         $this->persistenceManager->persistAll();
-        return AssetCollectionResponse::from($assetCollection, $this->persistenceManager, $this->assetRepository);
+        return AssetCollectionResponse::from($assetCollection);
     }
 
     #[Operation(

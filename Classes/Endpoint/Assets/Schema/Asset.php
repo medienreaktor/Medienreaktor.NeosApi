@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Assets\Schema;
 
 use Neos\Api\Endpoint\AssetTags\Schema\AssetTagReferenceList;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Media\Domain\Model;
@@ -66,7 +65,7 @@ final readonly class Asset implements ProvidesSchema
     ) {
     }
 
-    public static function from(AssetProxyInterface $proxy, PersistenceManagerInterface $persistenceManager): self
+    public static function from(AssetProxyInterface $proxy): self
     {
         $asset = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
         $local = $asset instanceof Model\Asset ? $asset : null;
@@ -93,8 +92,8 @@ final readonly class Asset implements ProvidesSchema
             $local?->getCaption(),
             $local?->getCopyrightNotice(),
             $local !== null ? AssetTagReferenceList::from($local->getTags()) : null,
-            $local !== null ? AssetCollectionReferenceList::from($local->getAssetCollections(), $persistenceManager) : null,
-            $local instanceof Model\ImageVariant ? AssetId::fromString($persistenceManager->getIdentifierByObject($local->getOriginalAsset())) : null,
+            $local !== null ? AssetCollectionReferenceList::from($local->getAssetCollections()) : null,
+            $local instanceof Model\ImageVariant ? AssetId::fromString($local->getOriginalAsset()->getIdentifier()) : null,
             $local instanceof Model\ImageVariant ? CropRectangle::from($local) : null,
             $local === null && $proxy instanceof SupportsIptcMetadataInterface ? AssetIptc::from($proxy) : null,
         );

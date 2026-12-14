@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\AssetTags\Response;
 use Neos\Api\Endpoint\AssetTags\Schema\AssetTag;
 use Neos\Api\Shared\Response\SuccessfulTrait;
 use Neos\Media\Domain\Model;
-use Neos\Media\Domain\Repository\AssetRepository;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponse;
 
@@ -25,9 +24,9 @@ final readonly class AssetTagResponse implements ApiResponse
     ) {
     }
 
-    public static function from(Model\Tag $tag, AssetRepository $assetRepository): self
+    public static function from(Model\Tag $tag): self
     {
-        return new self(AssetTag::from($tag, $assetRepository));
+        return new self(AssetTag::from($tag));
     }
 
     public static function bodyType(): TypeReference

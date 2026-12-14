@@ -6,21 +6,20 @@ namespace Neos\Api\Endpoint\Assets;
 
 use Doctrine\Common\Collections\ArrayCollection;
 use Neos\Api\Endpoint\AssetCollections;
-use Neos\Api\Endpoint\AssetCollections\Domain\AssetCollectionResolver;
 use Neos\Api\Endpoint\Assets\Domain\AssetQuery;
-use Neos\Api\Endpoint\Assets\Domain\AssetResolver;
-use Neos\Api\Endpoint\Assets\Domain\AssetUpload;
 use Neos\Api\Endpoint\Assets\RequestBody\AssetUpdate;
 use Neos\Api\Endpoint\Assets\RequestBody\AssetVariantCreate;
 use Neos\Api\Endpoint\Assets\Response\AssetCreatedResponse;
 use Neos\Api\Endpoint\Assets\Response\AssetImportFailedResponse;
+use Neos\Api\Endpoint\Assets\Response\AssetListingResponse;
+use Neos\Api\Endpoint\Assets\Response\AssetResponse;
+use Neos\Api\Endpoint\Assets\Response\AssetSourceListingResponse;
+use Neos\Api\Endpoint\Assets\Response\AssetUsageListingResponse;
+use Neos\Api\Endpoint\Assets\Response\AssetVariantListingResponse;
 use Neos\Api\Endpoint\AssetTags;
-use Neos\Api\Endpoint\AssetTags\Domain\AssetTagResolver;
-use Neos\Api\Endpoint\Nodes;
 use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
 use Neos\Api\Infrastructure\Http\MultipartForm;
-use Neos\Api\Infrastructure\Media\AssetSourceFinder;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\Limit;
@@ -31,18 +30,19 @@ use Neos\Api\Shared\Response\ConflictResponse;
 use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Api\Shared\Schema\ListingLinks;
-use Neos\Api\Shared\Schema\ListingMeta;
-use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindClosestNodeFilter;
 use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Flow\ResourceManagement\Exception as ResourceException;
-use Neos\Flow\ResourceManagement\PersistentResource;
 use Neos\Flow\ResourceManagement\ResourceManager;
 use Neos\Media\Domain\Model;
-use Neos\Media\Domain\Model\AssetSource\AssetProxy\AssetProxyInterface;
+use Neos\Media\Domain\Model\AssetSource\AssetNotFoundExceptionInterface;
 use Neos\Media\Domain\Model\AssetSource\AssetProxy\HasRemoteOriginalInterface;
 use Neos\Media\Domain\Model\AssetSource\AssetSourceConnectionExceptionInterface;
 use Neos\Media\Domain\Model\AssetSource\Neos\NeosAssetProxy;
+use Neos\Media\Domain\Model\AssetSource\Neos\NeosAssetSource;
+use Neos\Media\Domain\Model\AssetSource\SupportsCollectionsInterface;
+use Neos\Media\Domain\Repository\AssetCollectionRepository;
 use Neos\Media\Domain\Repository\AssetRepository;
+use Neos\Media\Domain\Repository\TagRepository;
 use Neos\Media\Domain\Service\AssetService;
 use Neos\Media\Domain\Service\AssetSourceService;
 use Neos\Media\Domain\Service\ImageService;
@@ -50,28 +50,30 @@ use Neos\Media\Domain\Strategy\AssetModelMappingStrategyInterface;
 use Neos\Media\Exception\AssetServiceException;
 use Neos\Media\Exception\AssetSourceServiceException;
 use Neos\Media\Exception\ImageFileException;
-use Neos\Neos\AssetUsage\Dto\AssetUsageReference;
-use Neos\Neos\Domain\Service\NodeTypeNameFactory;
 use Neos\OpenApi\Attributes\Operation;
 use Neos\OpenApi\Attributes\Parameter;
 use Neos\OpenApi\Attributes\RequestBody;
+use Neos\Schematic\Exception\InstantiationFailed;
 use Neos\Utility\MediaTypes;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Http\Message\UploadedFileInterface;
 
 /**
  * The assets of the asset sources: neos, the media library of Neos, and remote ones
  */
 final readonly class Assets
 {
+    /**
+     * The asset source of the media library of Neos, the only one whose assets can be changed and that takes uploads:
+     * the assets of other sources are imported first
+     */
+    private const string NEOS = 'neos';
+
     public function __construct(
         private AssetSourceService $assetSourceService,
-        private AssetSourceFinder $assetSourceFinder,
-        private AssetResolver $assetResolver,
-        private AssetTagResolver $assetTagResolver,
-        private AssetCollectionResolver $assetCollectionResolver,
         private AssetService $assetService,
         private AssetRepository $assetRepository,
+        private TagRepository $tagRepository,
+        private AssetCollectionRepository $assetCollectionRepository,
         private ImageService $imageService,
         private ContentSubgraphs $contentSubgraphs,
         private NodeSerializer $nodeSerializer,
@@ -91,9 +93,9 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_READ],
         ],
     )]
-    public function listSources(): Schema\AssetSourceListing
+    public function listSources(): AssetSourceListingResponse
     {
-        return Schema\AssetSourceListing::from(Schema\AssetSourceList::from($this->assetSourceService->getAssetSources()));
+        return AssetSourceListingResponse::from($this->assetSourceService->getAssetSources());
     }
 
     #[Operation(
@@ -125,31 +127,57 @@ final readonly class Assets
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
-    ): Schema\PaginatedAssetListing|BadRequestResponse|NotFoundResponse {
+    ): AssetListingResponse|BadRequestResponse|NotFoundResponse {
         $offset ??= Offset::none();
         $limit ??= Limit::default();
-        $assetSource = $this->assetResolver->resolveAssetSource($assetSourceId);
-        if ($assetSource instanceof NotFoundResponse) {
-            return $assetSource;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
         }
         $query = AssetQuery::create($filterByAssetType, $filterByCollection, $filterByTag, $filterByUntagged, $search, $sort);
-        if ($query instanceof BadRequestResponse) {
-            return $query;
+        if ($query->combinesFinders()) {
+            return BadRequestResponse::because('search, filterByTag and filterByUntagged can\'t be combined');
         }
-        $result = $query->find($assetSourceId->value, $this->assetSourceFinder->repository($assetSource), $this->assetTagResolver, $this->assetCollectionResolver);
-        if ($result instanceof BadRequestResponse) {
-            return $result;
+        $unsupportedSortFields = $query->unsupportedSortFields();
+        if ($unsupportedSortFields !== []) {
+            return BadRequestResponse::because(sprintf('The assets can\'t be sorted by %s, only by %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(AssetQuery::SORT_FIELDS))));
+        }
+        $repository = $assetSource->getAssetProxyRepository();
+        $unsupported = $query->unsupportedBy($repository);
+        if ($unsupported !== null) {
+            return BadRequestResponse::because(sprintf('The asset source %s doesn\'t support %s', $assetSourceId->value, $unsupported));
+        }
+        $tag = null;
+        if ($filterByTag !== null) {
+            $tag = $this->tagRepository->findByIdentifier($filterByTag->value);
+            if (!$tag instanceof Model\Tag) {
+                return BadRequestResponse::because(sprintf('There is no asset tag with the ID %s', $filterByTag->value));
+            }
+        }
+        $collection = null;
+        if ($filterByCollection !== null) {
+            $collection = $this->assetCollectionRepository->findByIdentifier($filterByCollection->value);
+            if (!$collection instanceof Model\AssetCollection) {
+                return BadRequestResponse::because(sprintf('There is no asset collection with the ID %s', $filterByCollection->value));
+            }
         }
 
-        $total = $result->count();
-        $page = $result->getQuery();
-        $page->setOffset($offset->value);
-        $page->setLimit($limit->value);
-        return new Schema\PaginatedAssetListing(
-            new Schema\AssetList(...array_map($this->asset(...), $page->execute()->toArray())),
-            new ListingMeta($total),
-            ListingLinks::for($request, $offset, $limit, $total),
-        );
+        try {
+            $result = $query->find($repository, $tag, $collection);
+            $total = $result->count();
+            $page = $result->getQuery();
+            $page->setOffset($offset->value);
+            $page->setLimit($limit->value);
+            $proxies = $page->execute()->toArray();
+        } finally {
+            // the source keeps its repository with the filters: they would hide assets from every later lookup (the
+            // neos one reads an image filter's assets from the image repository, getAssetProxy() as well)
+            $repository->filterByType(null);
+            if ($repository instanceof SupportsCollectionsInterface) {
+                $repository->filterByCollection(null);
+            }
+        }
+        return AssetListingResponse::from($proxies, $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
@@ -162,10 +190,18 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_READ],
         ],
     )]
-    public function get(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): Schema\Asset|NotFoundResponse
+    public function get(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): AssetResponse|NotFoundResponse
     {
-        $proxy = $this->assetResolver->resolveAsset($assetSourceId, $assetId);
-        return $proxy instanceof AssetProxyInterface ? $this->asset($proxy) : $proxy;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
+        }
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
+        }
+        return AssetResponse::from($proxy);
     }
 
     #[Operation(
@@ -178,25 +214,24 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_READ, ApiScopes::NODES_READ],
         ],
     )]
-    public function listUsages(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): Schema\AssetUsageListing|NotFoundResponse
+    public function listUsages(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): AssetUsageListingResponse|NotFoundResponse
     {
-        $proxy = $this->assetResolver->resolveAsset($assetSourceId, $assetId);
-        if (!$proxy instanceof AssetProxyInterface) {
-            return $proxy;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
+        }
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
         }
         $localAssetId = $proxy->getLocalAssetIdentifier();
         $asset = $localAssetId !== null ? $this->assetRepository->findByIdentifier($localAssetId) : null;
-        $usages = [];
-        $inaccessible = 0;
-        foreach ($asset instanceof Model\AssetInterface ? $this->assetService->getUsageReferences($asset) : [] as $reference) {
-            $usage = $reference instanceof AssetUsageReference ? $this->usage($reference) : null;
-            if ($usage === null) {
-                $inaccessible++;
-                continue;
-            }
-            $usages[] = $usage;
-        }
-        return new Schema\AssetUsageListing(new Schema\AssetUsageList(...$usages), new Schema\AssetUsageListingMeta(count($usages), $inaccessible));
+        return AssetUsageListingResponse::from(
+            $asset instanceof Model\AssetInterface ? $this->assetService->getUsageReferences($asset) : [],
+            $this->contentSubgraphs,
+            $this->nodeSerializer,
+        );
     }
 
     #[Operation(
@@ -209,20 +244,28 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_READ],
         ],
     )]
-    public function listVariants(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): Schema\AssetListing|NotFoundResponse
+    public function listVariants(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): AssetVariantListingResponse|NotFoundResponse
     {
-        $proxy = $this->assetResolver->resolveAsset($assetSourceId, $assetId);
-        if (!$proxy instanceof AssetProxyInterface) {
-            return $proxy;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
         }
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
+        }
+        // only images of neos have variants
         $image = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
-        $variants = $image instanceof Model\Image ? $image->getVariants() : [];
-        usort($variants, static fn (Model\ImageVariant $a, Model\ImageVariant $b) => $a->getLastModified() <=> $b->getLastModified());
-        $items = [];
-        foreach ($variants as $variant) {
-            $items[] = $this->asset($this->assetSourceFinder->neosProxy($variant));
+        $proxies = [];
+        if ($image instanceof Model\Image && $assetSource instanceof NeosAssetSource) {
+            $variants = $image->getVariants();
+            usort($variants, static fn (Model\ImageVariant $a, Model\ImageVariant $b) => $a->getLastModified() <=> $b->getLastModified());
+            foreach ($variants as $variant) {
+                $proxies[] = new NeosAssetProxy($variant, $assetSource);
+            }
         }
-        return Schema\AssetListing::from(new Schema\AssetList(...$items));
+        return AssetVariantListingResponse::from($proxies);
     }
 
     #[Operation(
@@ -239,18 +282,36 @@ final readonly class Assets
         Schema\AssetSourceId $assetSourceId,
         Schema\AssetId $assetId,
         #[RequestBody(description: 'The metadata to change')] AssetUpdate $patch,
-    ): Schema\Asset|NotFoundResponse|UnprocessableContentResponse {
-        $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
-        if (!$asset instanceof Model\Asset) {
-            return $asset;
+    ): AssetResponse|NotFoundResponse|UnprocessableContentResponse {
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
         }
-        $tags = $this->assetTagResolver->resolveReferences($patch->tagIds ?? []);
-        if ($tags instanceof UnprocessableContentResponse) {
-            return $tags;
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
         }
-        $collections = $this->assetCollectionResolver->resolveReferences($patch->collectionIds ?? []);
-        if ($collections instanceof UnprocessableContentResponse) {
-            return $collections;
+        // only the assets of neos can be changed, the ones of other sources are imported first
+        $asset = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
+        if (!$assetSource instanceof NeosAssetSource || $assetSourceId->value !== self::NEOS || $assetSource->isReadOnly() || !$asset instanceof Model\Asset) {
+            return UnprocessableContentResponse::because(sprintf('The assets of the asset source %s can\'t be changed, import the asset into neos first', $assetSourceId->value));
+        }
+        $tags = [];
+        foreach ($patch->tagIds ?? [] as $tagId) {
+            $tag = $this->tagRepository->findByIdentifier($tagId->value);
+            if (!$tag instanceof Model\Tag) {
+                return UnprocessableContentResponse::because(sprintf('There is no asset tag with the ID %s', $tagId->value));
+            }
+            $tags[spl_object_id($tag)] = $tag;
+        }
+        $collections = [];
+        foreach ($patch->collectionIds ?? [] as $collectionId) {
+            $collection = $this->assetCollectionRepository->findByIdentifier($collectionId->value);
+            if (!$collection instanceof Model\AssetCollection) {
+                return UnprocessableContentResponse::because(sprintf('There is no asset collection with the ID %s', $collectionId->value));
+            }
+            $collections[spl_object_id($collection)] = $collection;
         }
         $patch->applyTo($asset);
         if ($patch->tagIds !== null) {
@@ -268,9 +329,12 @@ final readonly class Assets
         if ($patch->collectionIds !== null) {
             // the collections own the relation: setAssetCollections() adds the asset to or removes it from each that
             // changes, the ones the account can't see stay
-            $asset->setAssetCollections(new ArrayCollection($collections));
+            $asset->setAssetCollections(new ArrayCollection(array_values($collections)));
         }
-        return $this->changed($asset);
+        // Neos flushes the content caches of its usages
+        $this->assetRepository->update($asset);
+        $this->persistenceManager->persistAll();
+        return AssetResponse::from($proxy);
     }
 
     #[Operation(
@@ -285,18 +349,28 @@ final readonly class Assets
     )]
     public function delete(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): NotFoundResponse|ConflictResponse|UnprocessableContentResponse|null
     {
-        $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
-        if (!$asset instanceof Model\Asset) {
-            return $asset;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
+        }
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
+        }
+        // only the assets of neos can be changed, the ones of other sources are imported first
+        $asset = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
+        if (!$assetSource instanceof NeosAssetSource || $assetSourceId->value !== self::NEOS || $assetSource->isReadOnly() || !$asset instanceof Model\Asset) {
+            return UnprocessableContentResponse::because(sprintf('The assets of the asset source %s can\'t be changed, import the asset into neos first', $assetSourceId->value));
         }
         // remove() checks the usages, but not of variants, which nodes use as well
         if ($asset instanceof Model\ImageVariant && $this->assetService->isInUse($asset)) {
-            return self::inUse();
+            return ConflictResponse::because('The asset is in use, see listAssetUsages');
         }
         try {
             $this->assetRepository->remove($asset);
         } catch (AssetServiceException) {
-            return self::inUse();
+            return ConflictResponse::because('The asset is in use, see listAssetUsages');
         }
         $this->persistenceManager->persistAll();
         return null;
@@ -312,17 +386,32 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_UPDATE],
         ],
     )]
-    public function tag(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetTags\Schema\AssetTagId $assetTagId): Schema\Asset|NotFoundResponse|UnprocessableContentResponse
+    public function tag(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetTags\Schema\AssetTagId $assetTagId): AssetResponse|NotFoundResponse|UnprocessableContentResponse
     {
-        $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
-        if (!$asset instanceof Model\Asset) {
-            return $asset;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
         }
-        $tag = $this->assetTagResolver->resolve($assetTagId);
-        if ($tag instanceof NotFoundResponse) {
-            return $tag;
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
         }
-        return $asset->addTag($tag) ? $this->changed($asset) : $this->neosAsset($asset);
+        // only the assets of neos can be changed, the ones of other sources are imported first
+        $asset = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
+        if (!$assetSource instanceof NeosAssetSource || $assetSourceId->value !== self::NEOS || $assetSource->isReadOnly() || !$asset instanceof Model\Asset) {
+            return UnprocessableContentResponse::because(sprintf('The assets of the asset source %s can\'t be changed, import the asset into neos first', $assetSourceId->value));
+        }
+        $tag = $this->tagRepository->findByIdentifier($assetTagId->value);
+        if (!$tag instanceof Model\Tag) {
+            return NotFoundResponse::because(sprintf('There is no asset tag with the ID %s', $assetTagId->value));
+        }
+        if ($asset->addTag($tag)) {
+            // Neos flushes the content caches of its usages
+            $this->assetRepository->update($asset);
+            $this->persistenceManager->persistAll();
+        }
+        return AssetResponse::from($proxy);
     }
 
     #[Operation(
@@ -335,17 +424,30 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_UPDATE],
         ],
     )]
-    public function untag(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetTags\Schema\AssetTagId $assetTagId): Schema\Asset|NotFoundResponse|UnprocessableContentResponse
+    public function untag(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetTags\Schema\AssetTagId $assetTagId): AssetResponse|NotFoundResponse|UnprocessableContentResponse
     {
-        $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
-        if (!$asset instanceof Model\Asset) {
-            return $asset;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
         }
-        $tag = $this->assetTagResolver->resolve($assetTagId);
-        if ($tag instanceof NotFoundResponse || !$asset->removeTag($tag)) {
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
+        }
+        // only the assets of neos can be changed, the ones of other sources are imported first
+        $asset = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
+        if (!$assetSource instanceof NeosAssetSource || $assetSourceId->value !== self::NEOS || $assetSource->isReadOnly() || !$asset instanceof Model\Asset) {
+            return UnprocessableContentResponse::because(sprintf('The assets of the asset source %s can\'t be changed, import the asset into neos first', $assetSourceId->value));
+        }
+        $tag = $this->tagRepository->findByIdentifier($assetTagId->value);
+        if (!$tag instanceof Model\Tag || !$asset->removeTag($tag)) {
             return NotFoundResponse::because(sprintf('The asset has no tag with the ID %s', $assetTagId->value));
         }
-        return $this->changed($asset);
+        // Neos flushes the content caches of its usages
+        $this->assetRepository->update($asset);
+        $this->persistenceManager->persistAll();
+        return AssetResponse::from($proxy);
     }
 
     #[Operation(
@@ -358,22 +460,34 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_UPDATE],
         ],
     )]
-    public function addToCollection(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetCollections\Schema\AssetCollectionId $assetCollectionId): Schema\Asset|NotFoundResponse|UnprocessableContentResponse
+    public function addToCollection(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetCollections\Schema\AssetCollectionId $assetCollectionId): AssetResponse|NotFoundResponse|UnprocessableContentResponse
     {
-        $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
-        if (!$asset instanceof Model\Asset) {
-            return $asset;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
         }
-        $collection = $this->assetCollectionResolver->resolve($assetCollectionId);
-        if ($collection instanceof NotFoundResponse) {
-            return $collection;
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
+        }
+        // only the assets of neos can be changed, the ones of other sources are imported first
+        $asset = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
+        if (!$assetSource instanceof NeosAssetSource || $assetSourceId->value !== self::NEOS || $assetSource->isReadOnly() || !$asset instanceof Model\Asset) {
+            return UnprocessableContentResponse::because(sprintf('The assets of the asset source %s can\'t be changed, import the asset into neos first', $assetSourceId->value));
+        }
+        $collection = $this->assetCollectionRepository->findByIdentifier($assetCollectionId->value);
+        if (!$collection instanceof Model\AssetCollection) {
+            return NotFoundResponse::because(sprintf('There is no asset collection with the ID %s', $assetCollectionId->value));
         }
         $collections = $asset->getAssetCollections()->toArray();
-        if (in_array($collection, $collections, true)) {
-            return $this->neosAsset($asset);
+        if (!in_array($collection, $collections, true)) {
+            $asset->setAssetCollections(new ArrayCollection([...array_values($collections), $collection]));
+            // Neos flushes the content caches of its usages
+            $this->assetRepository->update($asset);
+            $this->persistenceManager->persistAll();
         }
-        $asset->setAssetCollections(new ArrayCollection([...array_values($collections), $collection]));
-        return $this->changed($asset);
+        return AssetResponse::from($proxy);
     }
 
     #[Operation(
@@ -386,19 +500,32 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_UPDATE],
         ],
     )]
-    public function removeFromCollection(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetCollections\Schema\AssetCollectionId $assetCollectionId): Schema\Asset|NotFoundResponse|UnprocessableContentResponse
+    public function removeFromCollection(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, AssetCollections\Schema\AssetCollectionId $assetCollectionId): AssetResponse|NotFoundResponse|UnprocessableContentResponse
     {
-        $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
-        if (!$asset instanceof Model\Asset) {
-            return $asset;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
         }
-        $collection = $this->assetCollectionResolver->resolve($assetCollectionId);
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
+        }
+        // only the assets of neos can be changed, the ones of other sources are imported first
+        $asset = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
+        if (!$assetSource instanceof NeosAssetSource || $assetSourceId->value !== self::NEOS || $assetSource->isReadOnly() || !$asset instanceof Model\Asset) {
+            return UnprocessableContentResponse::because(sprintf('The assets of the asset source %s can\'t be changed, import the asset into neos first', $assetSourceId->value));
+        }
+        $collection = $this->assetCollectionRepository->findByIdentifier($assetCollectionId->value);
         $collections = $asset->getAssetCollections()->toArray();
-        if ($collection instanceof NotFoundResponse || !in_array($collection, $collections, true)) {
+        if (!$collection instanceof Model\AssetCollection || !in_array($collection, $collections, true)) {
             return NotFoundResponse::because(sprintf('The asset is in no asset collection with the ID %s', $assetCollectionId->value));
         }
         $asset->setAssetCollections(new ArrayCollection(array_values(array_filter($collections, static fn (Model\AssetCollection $other) => $other !== $collection))));
-        return $this->changed($asset);
+        // Neos flushes the content caches of its usages
+        $this->assetRepository->update($asset);
+        $this->persistenceManager->persistAll();
+        return AssetResponse::from($proxy);
     }
 
     #[Operation(
@@ -411,40 +538,101 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_CREATE],
         ],
     )]
-    public function create(Schema\AssetSourceId $assetSourceId, ServerRequestInterface $request): AssetCreatedResponse|Schema\Asset|BadRequestResponse|NotFoundResponse|UnprocessableContentResponse
+    public function create(Schema\AssetSourceId $assetSourceId, ServerRequestInterface $request): AssetCreatedResponse|AssetResponse|BadRequestResponse|NotFoundResponse|UnprocessableContentResponse
     {
-        $assetSource = $this->assetResolver->resolveAssetSource($assetSourceId);
-        if ($assetSource instanceof NotFoundResponse) {
-            return $assetSource;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
         }
-        if (!AssetSourceFinder::isNeos($assetSource)) {
+        if (!$assetSource instanceof NeosAssetSource || $assetSourceId->value !== self::NEOS || $assetSource->isReadOnly()) {
             return UnprocessableContentResponse::because(sprintf('The asset source %s takes no uploads, only neos does', $assetSourceId->value));
         }
-        $upload = AssetUpload::fromForm(MultipartForm::from($request), $this->assetTagResolver, $this->assetCollectionResolver);
-        if (!$upload instanceof AssetUpload) {
-            return $upload;
+        $form = MultipartForm::from($request);
+        $file = $form->file('file');
+        if ($file === null) {
+            return BadRequestResponse::because($form->uploadError('file'));
+        }
+        try {
+            $title = $form->string('title');
+            $tagIds = $form->strings('tagIds');
+            $collectionIds = $form->strings('collectionIds');
+        } catch (\UnexpectedValueException $exception) {
+            return BadRequestResponse::because($exception->getMessage());
+        }
+        try {
+            $title = $title !== null ? Schema\AssetTitle::fromString($title) : null;
+        } catch (InstantiationFailed) {
+            return BadRequestResponse::because(sprintf('title must have at most %d characters', Schema\AssetTitle::MAX_LENGTH));
+        }
+        try {
+            $tagIds = array_map(AssetTags\Schema\AssetTagId::fromString(...), $tagIds);
+            $collectionIds = array_map(AssetCollections\Schema\AssetCollectionId::fromString(...), $collectionIds);
+        } catch (InstantiationFailed) {
+            return BadRequestResponse::because('tagIds[] must be IDs of asset tags, collectionIds[] IDs of asset collections');
+        }
+        $tags = [];
+        foreach ($tagIds as $tagId) {
+            $tag = $this->tagRepository->findByIdentifier($tagId->value);
+            if (!$tag instanceof Model\Tag) {
+                return UnprocessableContentResponse::because(sprintf('There is no asset tag with the ID %s', $tagId->value));
+            }
+            $tags[spl_object_id($tag)] = $tag;
+        }
+        $collections = [];
+        foreach ($collectionIds as $collectionId) {
+            $collection = $this->assetCollectionRepository->findByIdentifier($collectionId->value);
+            if (!$collection instanceof Model\AssetCollection) {
+                return UnprocessableContentResponse::because(sprintf('There is no asset collection with the ID %s', $collectionId->value));
+            }
+            $collections[spl_object_id($collection)] = $collection;
         }
 
         // one asset per file, as the media browser does: checked before the file is imported. It stays as it is, the
         // upload only needs assets.create
-        $existing = $this->assetRepository->findOneByResourceSha1(self::sha1($upload->file));
-        if ($existing instanceof Model\Asset && !$existing instanceof Model\ImageVariant) {
-            return $this->neosAsset($existing);
+        $stream = $file->getStream();
+        $stream->rewind();
+        $hash = hash_init('sha1');
+        while (!$stream->eof()) {
+            hash_update($hash, $stream->read(1048576));
         }
-        $resource = $this->importResource($upload->file);
-        $unreadable = $this->unreadableImage($resource);
-        if ($unreadable !== null) {
-            return $unreadable;
+        $stream->rewind();
+        $existing = $this->assetRepository->findOneByResourceSha1(hash_final($hash));
+        if ($existing instanceof Model\Asset && !$existing instanceof Model\ImageVariant) {
+            return AssetResponse::from(new NeosAssetProxy($existing, $assetSource));
+        }
+        $stream = $file->getStream()->detach();
+        if ($stream === null) {
+            throw new \RuntimeException('The uploaded file has no stream to read', 1794393600);
+        }
+        $resource = $this->resourceManager->importResource($stream);
+        $resource->setFilename($file->getClientFilename() ?? 'upload');
+        // a file whose name says image (Flow takes the media type from it) but that can't be read as one would make
+        // the Image throw: the imported file is deleted again
+        if (str_starts_with($resource->getMediaType(), 'image/')) {
+            try {
+                $this->imageService->getImageSize($resource);
+            } catch (ImageFileException) {
+                $this->resourceManager->deleteResource($resource);
+                return UnprocessableContentResponse::because(sprintf('The file %s isn\'t an image that can be read, though its name says so', $resource->getFilename()));
+            }
         }
         $className = $this->assetModelMappingStrategy->map($resource);
         $asset = new $className($resource);
         if (!$asset instanceof Model\Asset) {
             throw new \RuntimeException(sprintf('The asset model %s isn\'t an asset', $className), 1791800003);
         }
-        $upload->applyTo($asset);
+        if ($title !== null) {
+            $asset->setTitle($title->value);
+        }
+        foreach ($tags as $tag) {
+            $asset->addTag($tag);
+        }
+        if ($collections !== []) {
+            $asset->setAssetCollections(new ArrayCollection(array_values($collections)));
+        }
         $this->assetRepository->add($asset);
         $this->persistenceManager->persistAll();
-        return AssetCreatedResponse::uploaded($this->neosAsset($asset));
+        return AssetCreatedResponse::uploaded(new NeosAssetProxy($asset, $assetSource));
     }
 
     #[Operation(
@@ -457,11 +645,21 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_UPDATE],
         ],
     )]
-    public function replaceFile(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, ServerRequestInterface $request): Schema\Asset|NotFoundResponse|BadRequestResponse|UnprocessableContentResponse
+    public function replaceFile(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId, ServerRequestInterface $request): AssetResponse|NotFoundResponse|BadRequestResponse|UnprocessableContentResponse
     {
-        $asset = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
-        if (!$asset instanceof Model\Asset) {
-            return $asset;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
+        }
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
+        }
+        // only the assets of neos can be changed, the ones of other sources are imported first
+        $asset = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
+        if (!$assetSource instanceof NeosAssetSource || $assetSourceId->value !== self::NEOS || $assetSource->isReadOnly() || !$asset instanceof Model\Asset) {
+            return UnprocessableContentResponse::because(sprintf('The assets of the asset source %s can\'t be changed, import the asset into neos first', $assetSourceId->value));
         }
         $form = MultipartForm::from($request);
         $file = $form->file('file');
@@ -483,17 +681,28 @@ final readonly class Assets
         if (in_array($currentType, ['image', 'audio', 'video'], true) && MediaTypes::parseMediaType($newMediaType)['type'] !== $currentType) {
             return UnprocessableContentResponse::because(sprintf('An asset of the type %s can only be replaced by another %s file, not by %s', $currentType, $currentType, $newMediaType));
         }
-        $resource = $this->importResource($file);
-        $unreadable = $this->unreadableImage($resource);
-        if ($unreadable !== null) {
-            return $unreadable;
+        $stream = $file->getStream()->detach();
+        if ($stream === null) {
+            throw new \RuntimeException('The uploaded file has no stream to read', 1794393600);
+        }
+        $resource = $this->resourceManager->importResource($stream);
+        $resource->setFilename($file->getClientFilename() ?? 'upload');
+        // a file whose name says image (Flow takes the media type from it) but that can't be read as one would make
+        // the Image throw: the imported file is deleted again
+        if (str_starts_with($resource->getMediaType(), 'image/')) {
+            try {
+                $this->imageService->getImageSize($resource);
+            } catch (ImageFileException) {
+                $this->resourceManager->deleteResource($resource);
+                return UnprocessableContentResponse::because(sprintf('The file %s isn\'t an image that can be read, though its name says so', $resource->getFilename()));
+            }
         }
         $this->assetService->replaceAssetResource($asset, $resource, [
             'keepOriginalFilename' => $keepOriginalFilename,
             'generateRedirects' => $generateRedirects,
         ]);
         $this->persistenceManager->persistAll();
-        return $this->neosAsset($asset);
+        return AssetResponse::from($proxy);
     }
 
     #[Operation(
@@ -506,11 +715,16 @@ final readonly class Assets
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_CREATE],
         ],
     )]
-    public function import(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): AssetCreatedResponse|Schema\Asset|NotFoundResponse|UnprocessableContentResponse|AssetImportFailedResponse
+    public function import(Schema\AssetSourceId $assetSourceId, Schema\AssetId $assetId): AssetCreatedResponse|AssetResponse|NotFoundResponse|UnprocessableContentResponse|AssetImportFailedResponse
     {
-        $proxy = $this->assetResolver->resolveAsset($assetSourceId, $assetId);
-        if ($proxy instanceof NotFoundResponse) {
-            return $proxy;
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
+        }
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
         }
         if (!$proxy instanceof HasRemoteOriginalInterface) {
             return UnprocessableContentResponse::because(sprintf('The assets of the asset source %s are local, there is nothing to import', $assetSourceId->value));
@@ -533,8 +747,12 @@ final readonly class Assets
             $localAsset->setTitle(mb_substr($localAsset->getTitle(), 0, Schema\AssetTitle::MAX_LENGTH));
         }
         $this->persistenceManager->persistAll();
-        $asset = $this->neosAsset($localAsset);
-        return $importedBefore ? $asset : AssetCreatedResponse::imported($asset);
+        $neos = $this->assetSourceService->getAssetSources()[self::NEOS] ?? null;
+        if (!$neos instanceof NeosAssetSource) {
+            throw new \RuntimeException('There is no asset source neos', 1791800001);
+        }
+        $localProxy = new NeosAssetProxy($localAsset, $neos);
+        return $importedBefore ? AssetResponse::from($localProxy) : AssetCreatedResponse::imported($localProxy);
     }
 
     #[Operation(
@@ -551,10 +769,20 @@ final readonly class Assets
         Schema\AssetSourceId $assetSourceId,
         Schema\AssetId $assetId,
         #[RequestBody(description: 'The crop')] AssetVariantCreate $newVariant,
-    ): AssetCreatedResponse|Schema\Asset|NotFoundResponse|UnprocessableContentResponse {
-        $image = $this->assetResolver->resolveAssetToChange($assetSourceId, $assetId);
-        if (!$image instanceof Model\Asset) {
-            return $image;
+    ): AssetCreatedResponse|AssetResponse|NotFoundResponse|UnprocessableContentResponse {
+        $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
+        if ($assetSource === null) {
+            return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));
+        }
+        try {
+            $proxy = $assetSource->getAssetProxyRepository()->getAssetProxy($assetId->value);
+        } catch (AssetNotFoundExceptionInterface) {
+            return NotFoundResponse::because(sprintf('There is no asset with the ID %s in the asset source %s', $assetId->value, $assetSourceId->value));
+        }
+        // only the assets of neos can be changed, the ones of other sources are imported first
+        $image = $proxy instanceof NeosAssetProxy ? $proxy->getAsset() : null;
+        if (!$assetSource instanceof NeosAssetSource || $assetSourceId->value !== self::NEOS || $assetSource->isReadOnly() || !$image instanceof Model\Asset) {
+            return UnprocessableContentResponse::because(sprintf('The assets of the asset source %s can\'t be changed, import the asset into neos first', $assetSourceId->value));
         }
         if ($image instanceof Model\ImageVariant) {
             return UnprocessableContentResponse::because('The asset is an image variant, create the variant from its original image (originalAssetId)');
@@ -568,101 +796,13 @@ final readonly class Assets
         }
         foreach ($image->getVariants() as $variant) {
             if ($variant->getPresetIdentifier() === null && count($variant->getAdjustments()) === 1 && Schema\CropRectangle::from($variant) == $crop) {
-                return $this->neosAsset($variant);
+                return AssetResponse::from(new NeosAssetProxy($variant, $assetSource));
             }
         }
         $variant = new Model\ImageVariant($image);
         $newVariant->applyTo($variant);
         $this->assetRepository->add($variant);
         $this->persistenceManager->persistAll();
-        return AssetCreatedResponse::variant($this->neosAsset($variant));
-    }
-
-    /**
-     * The node of the usage in its workspace and dimension space point, null if the account may not read it
-     */
-    private function usage(AssetUsageReference $reference): ?Schema\AssetUsage
-    {
-        $subgraph = $this->contentSubgraphs->find(
-            $reference->getContentRepositoryId(),
-            $reference->getWorkspaceName(),
-            $reference->getOriginDimensionSpacePoint()->toDimensionSpacePoint(),
-            excludeDisabled: false,
-        );
-        $node = $subgraph?->findNodeById($reference->getNodeAggregateId());
-        if ($subgraph === null || $node === null) {
-            return null;
-        }
-        $documentNode = $subgraph->findClosestNode($node->aggregateId, FindClosestNodeFilter::create(nodeTypes: NodeTypeNameFactory::NAME_DOCUMENT));
-        return new Schema\AssetUsage(
-            Nodes\Schema\Node::from($node, $this->nodeSerializer, false),
-            $documentNode !== null ? Nodes\Schema\Node::from($documentNode, $this->nodeSerializer, false) : null,
-        );
-    }
-
-    private function importResource(UploadedFileInterface $file): PersistentResource
-    {
-        $stream = $file->getStream()->detach();
-        if ($stream === null) {
-            throw new \RuntimeException('The uploaded file has no stream to read', 1794393600);
-        }
-        $resource = $this->resourceManager->importResource($stream);
-        $resource->setFilename($file->getClientFilename() ?? 'upload');
-        return $resource;
-    }
-
-    /**
-     * A file whose name says image (Flow takes the media type from it) but that can't be read as one would make the
-     * Image throw: the 422, and the imported file is deleted again. Null for a readable image and other files
-     */
-    private function unreadableImage(PersistentResource $resource): ?UnprocessableContentResponse
-    {
-        if (!str_starts_with($resource->getMediaType(), 'image/')) {
-            return null;
-        }
-        try {
-            $this->imageService->getImageSize($resource);
-            return null;
-        } catch (ImageFileException) {
-            $this->resourceManager->deleteResource($resource);
-            return UnprocessableContentResponse::because(sprintf('The file %s isn\'t an image that can be read, though its name says so', $resource->getFilename()));
-        }
-    }
-
-    private static function sha1(UploadedFileInterface $file): string
-    {
-        $stream = $file->getStream();
-        $stream->rewind();
-        $hash = hash_init('sha1');
-        while (!$stream->eof()) {
-            hash_update($hash, $stream->read(1048576));
-        }
-        $stream->rewind();
-        return hash_final($hash);
-    }
-
-    private static function inUse(): ConflictResponse
-    {
-        return ConflictResponse::because('The asset is in use, see listAssetUsages');
-    }
-
-    /**
-     * Saves the changed asset of neos (Neos flushes the content caches of its usages) and returns it
-     */
-    private function changed(Model\Asset $asset): Schema\Asset
-    {
-        $this->assetRepository->update($asset);
-        $this->persistenceManager->persistAll();
-        return $this->neosAsset($asset);
-    }
-
-    private function neosAsset(Model\AssetInterface $asset): Schema\Asset
-    {
-        return $this->asset($this->assetSourceFinder->neosProxy($asset));
-    }
-
-    private function asset(AssetProxyInterface $proxy): Schema\Asset
-    {
-        return Schema\Asset::from($proxy, $this->persistenceManager);
+        return AssetCreatedResponse::variant(new NeosAssetProxy($variant, $assetSource));
     }
 }

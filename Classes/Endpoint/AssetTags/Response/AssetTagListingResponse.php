@@ -10,7 +10,6 @@ use Neos\Api\Shared\Schema\ListingMeta;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Media\Domain\Model;
-use Neos\Media\Domain\Repository\AssetRepository;
 use Neos\OpenApi\Response\ApiResponse;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
@@ -31,11 +30,11 @@ final readonly class AssetTagListingResponse implements ApiResponse, ProvidesSch
     /**
      * @param iterable<Model\Tag> $tags all tags the account may see
      */
-    public static function from(iterable $tags, AssetRepository $assetRepository): self
+    public static function from(iterable $tags): self
     {
         $tags = [...$tags];
         return new self(
-            AssetTagList::from(array_filter($tags, static fn (Model\Tag $tag) => $tag->getParent() === null), $assetRepository),
+            AssetTagList::from(array_filter($tags, static fn (Model\Tag $tag) => $tag->getParent() === null)),
             new ListingMeta(count($tags)),
         );
     }

@@ -6,9 +6,7 @@ namespace Neos\Api\Endpoint\AssetCollections\Response;
 
 use Neos\Api\Endpoint\AssetCollections\Schema\AssetCollection;
 use Neos\Api\Shared\Response\SuccessfulTrait;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Media\Domain\Model;
-use Neos\Media\Domain\Repository\AssetRepository;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponse;
 
@@ -26,9 +24,9 @@ final readonly class AssetCollectionResponse implements ApiResponse
     ) {
     }
 
-    public static function from(Model\AssetCollection $assetCollection, PersistenceManagerInterface $persistenceManager, AssetRepository $assetRepository): self
+    public static function from(Model\AssetCollection $assetCollection): self
     {
-        return new self(AssetCollection::from($assetCollection, $persistenceManager, $assetRepository));
+        return new self(AssetCollection::from($assetCollection));
     }
 
     public static function bodyType(): TypeReference

@@ -49,7 +49,7 @@ final readonly class AssetTags
     {
         /** @var iterable<Model\Tag> $tags */
         $tags = $this->tagRepository->findAll();
-        return AssetTagListingResponse::from($tags, $this->assetRepository);
+        return AssetTagListingResponse::from($tags);
     }
 
     #[Operation(
@@ -76,7 +76,7 @@ final readonly class AssetTags
         $newTag->applyTo($tag, $parent);
         $this->tagRepository->add($tag);
         $this->persistenceManager->persistAll();
-        return AssetTagCreatedResponse::from($tag, $this->assetRepository);
+        return AssetTagCreatedResponse::from($tag);
     }
 
     #[Operation(
@@ -95,7 +95,7 @@ final readonly class AssetTags
         if (!$tag instanceof Model\Tag) {
             return NotFoundResponse::because(sprintf('There is no asset tag with the ID %s', $assetTagId->value));
         }
-        return AssetTagResponse::from($tag, $this->assetRepository);
+        return AssetTagResponse::from($tag);
     }
 
     #[Operation(
@@ -141,7 +141,7 @@ final readonly class AssetTags
         $patch->applyTo($tag);
         $this->tagRepository->update($tag);
         $this->persistenceManager->persistAll();
-        return AssetTagResponse::from($tag, $this->assetRepository);
+        return AssetTagResponse::from($tag);
     }
 
     #[Operation(

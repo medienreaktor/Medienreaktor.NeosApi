@@ -6,7 +6,6 @@ namespace Neos\Api\Endpoint\Assets\Schema;
 
 use Neos\Api\Endpoint\AssetCollections\Schema\AssetCollectionId;
 use Neos\Api\Endpoint\AssetCollections\Schema\AssetCollectionTitle;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Media\Domain\Model;
@@ -23,10 +22,10 @@ final readonly class AssetCollectionReference implements ProvidesSchema
     ) {
     }
 
-    public static function from(Model\AssetCollection $assetCollection, PersistenceManagerInterface $persistenceManager): self
+    public static function from(Model\AssetCollection $assetCollection): self
     {
         return new self(
-            AssetCollectionId::fromString($persistenceManager->getIdentifierByObject($assetCollection)),
+            AssetCollectionId::fromAssetCollection($assetCollection),
             AssetCollectionTitle::fromString($assetCollection->getTitle()),
         );
     }

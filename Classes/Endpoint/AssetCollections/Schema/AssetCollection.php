@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\AssetCollections\Schema;
 
 use Neos\Api\Endpoint\AssetTags\Schema\AssetTagReferenceList;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
+use Neos\Flow\Core\Bootstrap;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Media\Domain\Model;
@@ -29,12 +29,16 @@ final readonly class AssetCollection implements ProvidesSchema
     ) {
     }
 
-    public static function from(Model\AssetCollection $assetCollection, PersistenceManagerInterface $persistenceManager, AssetRepository $assetRepository): self
+    /**
+     * The asset count needs the AssetRepository: a static named constructor can't have it injected, so it is fetched
+     * from Flow's object manager, as Flow does where its injection can't reach
+     */
+    public static function from(Model\AssetCollection $assetCollection): self
     {
         return new self(
-            AssetCollectionId::fromString($persistenceManager->getIdentifierByObject($assetCollection)),
+            AssetCollectionId::fromAssetCollection($assetCollection),
             AssetCollectionTitle::fromString($assetCollection->getTitle()),
-            $assetRepository->countByAssetCollection($assetCollection),
+            Bootstrap::$staticObjectManager->get(AssetRepository::class)->countByAssetCollection($assetCollection),
             AssetTagReferenceList::from($assetCollection->getTags()),
         );
     }

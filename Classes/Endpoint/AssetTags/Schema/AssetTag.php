@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\AssetTags\Schema;
 
+use Neos\Flow\Core\Bootstrap;
 use Neos\JsonSchema\IntegerSchema;
 use Neos\JsonSchema\Nullable;
 use Neos\JsonSchema\ObjectSchema;
@@ -36,16 +37,19 @@ final readonly class AssetTag implements ProvidesSchema
 
     /**
      * The tag with its descendants, as far as the account may see them
+     *
+     * The asset count needs the AssetRepository: a static named constructor can't have it injected, so it is fetched
+     * from Flow's object manager, as Flow does where its injection can't reach
      */
-    public static function from(Model\Tag $tag, AssetRepository $assetRepository): self
+    public static function from(Model\Tag $tag): self
     {
         $parent = $tag->getParent();
         return new self(
             AssetTagId::fromTag($tag),
             $tag->getLabel(),
             $parent !== null ? AssetTagId::fromTag($parent) : null,
-            $assetRepository->countByTag($tag),
-            AssetTagList::from($tag->getChildren(), $assetRepository),
+            Bootstrap::$staticObjectManager->get(AssetRepository::class)->countByTag($tag),
+            AssetTagList::from($tag->getChildren()),
         );
     }
 

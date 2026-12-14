@@ -6,12 +6,13 @@ namespace Neos\Api\Endpoint\Assets\Response;
 
 use Neos\Api\Endpoint\Assets\Schema\Asset;
 use Neos\Api\Shared\Response\CreatedTrait;
+use Neos\Media\Domain\Model\AssetSource\AssetProxy\AssetProxyInterface;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
 /**
  * A 201 with the new asset of neos (uploaded, imported or a variant) and where to find it. The operations answer an
- * asset that existed already (the same file, imported before, the same crop) with a plain Asset, a 200
+ * asset that existed already (the same file, imported before, the same crop) with an AssetResponse, a 200
  */
 final readonly class AssetCreatedResponse implements ApiResponseWithHeaders
 {
@@ -29,24 +30,27 @@ final readonly class AssetCreatedResponse implements ApiResponseWithHeaders
     /**
      * For POST …/assets/{assetSourceId}, relative to …/assets/
      */
-    public static function uploaded(Asset $asset): self
+    public static function uploaded(AssetProxyInterface $proxy): self
     {
+        $asset = Asset::from($proxy);
         return new self($asset, $asset->assetSourceId->value . '/' . $asset->id->value);
     }
 
     /**
      * For POST …/assets/{assetSourceId}/{assetId}/import of a remote asset, relative to …/assets/{assetSourceId}/{assetId}/
      */
-    public static function imported(Asset $asset): self
+    public static function imported(AssetProxyInterface $proxy): self
     {
+        $asset = Asset::from($proxy);
         return new self($asset, '../../' . $asset->assetSourceId->value . '/' . $asset->id->value);
     }
 
     /**
      * For POST …/assets/{assetSourceId}/{assetId}/variants, relative to …/assets/{assetSourceId}/{assetId}/
      */
-    public static function variant(Asset $asset): self
+    public static function variant(AssetProxyInterface $proxy): self
     {
+        $asset = Asset::from($proxy);
         return new self($asset, '../' . $asset->id->value);
     }
 
