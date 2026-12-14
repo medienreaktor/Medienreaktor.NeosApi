@@ -28,10 +28,10 @@ final readonly class NodeUriPathSegmentGenerate implements ProvidesSchema
     {
         static $schema = null;
         return $schema ??= ObjectSchema::create(
-            description: 'What to generate the uriPathSegment from, {} for the node\'s title',
+            description: 'What to generate the uriPathSegment from, {} for the node\'s label (usually its title)',
             properties: ObjectProperties::create(
                 text: Nullable::wrap(StringSchema::create(
-                    description: 'The text to generate it from, e.g. a title not saved yet. If left out, the node\'s title',
+                    description: 'The text to generate it from, e.g. a title not saved yet. If left out or blank, the node\'s label (usually its title)',
                     examples: ['Über uns'],
                 )),
             ),

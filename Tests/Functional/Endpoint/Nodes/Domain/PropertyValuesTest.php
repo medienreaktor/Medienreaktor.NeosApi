@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Tests\Functional\Infrastructure\ContentRepository;
+namespace Neos\Api\Tests\Functional\Endpoint\Nodes\Domain;
 
-use Neos\Api\Infrastructure\ContentRepository\InvalidPropertyValue;
-use Neos\Api\Infrastructure\ContentRepository\PropertyValues;
+use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
+use Neos\Api\Endpoint\Nodes\Domain\PropertyValues;
 use Neos\ContentRepository\Core\NodeType\NodeType;
 use Neos\ContentRepository\Core\NodeType\NodeTypeName;
 use Neos\Flow\Tests\FunctionalTestCase;

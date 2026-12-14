@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Infrastructure\ContentRepository;
+namespace Neos\Api\Endpoint\Nodes\Domain;
 
 /**
  * A property value PropertyValues can't write: an undeclared property, a value that doesn't fit its type or a type it

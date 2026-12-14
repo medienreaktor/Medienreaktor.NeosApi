@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Nodes;
 
+use Behat\Transliterator\Transliterator;
 use Doctrine\DBAL\Connection;
 use Neos\Api\Endpoint\ContentRepositories;
+use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
 use Neos\Api\Endpoint\Nodes\Domain\NodeMoveCommand;
 use Neos\Api\Endpoint\Nodes\Domain\NodeQuery;
 use Neos\Api\Endpoint\Nodes\Domain\NodeRestoration;
 use Neos\Api\Endpoint\Nodes\Domain\NodeVariation;
+use Neos\Api\Endpoint\Nodes\Domain\PropertyValues;
 use Neos\Api\Endpoint\Nodes\Parameter\HierarchyFilter;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeTypeCriteria;
@@ -27,9 +30,6 @@ use Neos\Api\Endpoint\Nodes\RequestBody\NodeVariantCreate;
 use Neos\Api\Endpoint\Nodes\Response\NodeCreatedResponse;
 use Neos\Api\Endpoint\Workspaces;
 use Neos\Api\Infrastructure\ContentRepository\FlatDescendantNodesFactory;
-use Neos\Api\Infrastructure\ContentRepository\InvalidPropertyValue;
-use Neos\Api\Infrastructure\ContentRepository\PropertyValues;
-use Neos\Api\Infrastructure\ContentRepository\UriPathSegments;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\IncludePaths;
@@ -44,7 +44,6 @@ use Neos\Api\Shared\Response\ServerErrorResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Api\Shared\Schema\ListingLinks;
 use Neos\Api\Shared\Schema\ListingMeta;
-use Neos\ContentRepository\Core\CommandHandler\CommandInterface;
 use Neos\ContentRepository\Core\DimensionSpace\OriginDimensionSpacePoint;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Command\CreateNodeAggregateWithNode;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Dto\NodeAggregateIdsByNodePaths;
@@ -60,7 +59,6 @@ use Neos\ContentRepository\Core\Feature\SubtreeTagging\Exception\SubtreeIsAlread
 use Neos\ContentRepository\Core\Feature\SubtreeTagging\Exception\SubtreeIsNotTagged;
 use Neos\ContentRepository\Core\NodeType;
 use Neos\ContentRepository\Core\Projection\ContentGraph;
-use Neos\ContentRepository\Core\Projection\ContentGraph\ContentSubgraphInterface;
 use Neos\ContentRepository\Core\Projection\ContentGraph\VisibilityConstraints;
 use Neos\ContentRepository\Core\SharedModel;
 use Neos\ContentRepository\Core\SharedModel\Exception\DimensionSpacePointIsNotYetOccupied;
@@ -85,6 +83,8 @@ use Neos\ContentRepository\Core\SharedModel\Node\NodeVariantSelectionStrategy;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\ContentRepositoryRegistry\Exception\ContentRepositoryNotFoundException;
 use Neos\ContentRepositoryRegistry\Exception\InvalidConfigurationException;
+use Neos\Flow\I18n\Exception\InvalidLocaleIdentifierException;
+use Neos\Flow\I18n\Locale;
 use Neos\Flow\Security;
 use Neos\Neos\Domain;
 use Neos\Neos\Domain\Exception\TetheredNodesCannotBePartiallyCopied;
@@ -94,6 +94,8 @@ use Neos\Neos\Domain\Service\NodeDuplicationService;
 use Neos\Neos\Domain\Service\NodeTypeNameFactory;
 use Neos\Neos\Domain\SubtreeTagging\NeosSubtreeTag;
 use Neos\Neos\Security\Authorization\ContentRepositoryAuthorizationService;
+use Neos\Neos\Service\TransliterationService;
+use Neos\Neos\Utility\NodeUriPathSegmentGenerator;
 use Neos\OpenApi\Attributes\Operation;
 use Neos\OpenApi\Attributes\Parameter;
 use Neos\OpenApi\Attributes\RequestBody;
@@ -120,7 +122,8 @@ final readonly class Nodes
         private Security\Context $securityContext,
         private ContentRepositoryAuthorizationService $contentRepositoryAuthorizationService,
         private PropertyValues $propertyValues,
-        private UriPathSegments $uriPathSegments,
+        private TransliterationService $transliterationService,
+        private NodeUriPathSegmentGenerator $nodeUriPathSegmentGenerator,
         private NodeVariation $nodeVariation,
         private NodeRestoration $nodeRestoration,
         private NodeMoveCommand $nodeMoveCommand,
@@ -343,9 +346,17 @@ final readonly class Nodes
             return UnprocessableContentResponse::because(sprintf('There is no node type %s', $nodeTypeName->value));
         }
         $values = $newNode->properties;
-        if (UriPathSegments::appliesTo($nodeType) && !isset($values['uriPathSegment'])) {
-            // from the title, else <node type suffix>-<random number> as in the Neos backend
-            $values['uriPathSegment'] = $this->uriPathSegments->forNewDocument($nodeTypeName, is_string($values['title'] ?? null) ? $values['title'] : null, $subgraph->getDimensionSpacePoint());
+        if ($nodeType->isOfType(NodeTypeNameFactory::NAME_DOCUMENT) && $nodeType->hasProperty('uriPathSegment') && !isset($values['uriPathSegment'])) {
+            // as Neos UI's UriPathSegmentNodeCreationHandlerFactory: the title transliterated in the language of the
+            // node's origin, else <node type suffix>-<random number>, also for a title with nothing to transliterate
+            $title = is_string($values['title'] ?? null) ? $values['title'] : '';
+            try {
+                $language = isset($point->coordinates['language']) ? (new Locale($point->coordinates['language']))->getLanguage() : null;
+            } catch (InvalidLocaleIdentifierException) {
+                $language = null;
+            }
+            $uriPathSegment = $title !== '' ? Transliterator::urlize($this->transliterationService->transliterate($title, $language)) : '';
+            $values['uriPathSegment'] = $uriPathSegment !== '' ? $uriPathSegment : Transliterator::urlize(sprintf('%s-%03d', explode(':', $nodeTypeName->value)[1] ?? '', random_int(0, 999)));
         }
         try {
             $propertyValues = $this->propertyValues->toWrite($nodeType, $values);
@@ -354,15 +365,24 @@ final readonly class Nodes
             return UnprocessableContentResponse::because($exception->getMessage());
         }
         $nodeAggregateId = $newNode->nodeAggregateId?->toNodeAggregateId() ?? SharedModel\Node\NodeAggregateId::create();
-        $tetheredIds = self::tetheredDescendantNodeAggregateIds($newNode->tetheredDescendantNodeAggregateIds, $nodeType, $nodeAggregateId, $contentRepository->getNodeTypeManager());
-        if ($tetheredIds instanceof UnprocessableContentResponse) {
-            return $tetheredIds;
-        }
-        $origin = OriginDimensionSpacePoint::fromDimensionSpacePoint($subgraph->getDimensionSpacePoint());
-        $action = sprintf('create a node below the node %s', $parent->aggregateId->value);
         try {
-            $failed = $this->send($parent, $action, CreateNodeAggregateWithNode::create(
-                $parent->workspaceName,
+            $tetheredIds = NodeAggregateIdsByNodePaths::fromArray($newNode->tetheredDescendantNodeAggregateIds);
+        } catch (\InvalidArgumentException $exception) {
+            return UnprocessableContentResponse::because(sprintf('The tetheredDescendantNodeAggregateIds are invalid: %s', $exception->getMessage()));
+        }
+        // the content repository checks neither the paths nor whether the ids differ
+        $unknownPaths = array_diff(array_keys($tetheredIds->getNodeAggregateIds()), array_keys(NodeAggregateIdsByNodePaths::createForNodeType($nodeTypeName, $contentRepository->getNodeTypeManager())->getNodeAggregateIds()));
+        if ($unknownPaths !== []) {
+            return UnprocessableContentResponse::because(sprintf('The node type %s has no tethered descendant at %s (tetheredDescendantNodeAggregateIds)', $nodeTypeName->value, implode(', ', $unknownPaths)));
+        }
+        $tetheredIdValues = array_map(static fn (SharedModel\Node\NodeAggregateId $id) => $id->value, array_values($tetheredIds->getNodeAggregateIds()));
+        if (count(array_unique($tetheredIdValues)) !== count($tetheredIdValues) || in_array($nodeAggregateId->value, $tetheredIdValues, true)) {
+            return UnprocessableContentResponse::because('The tetheredDescendantNodeAggregateIds must differ from each other and from the node\'s nodeAggregateId');
+        }
+        $origin = OriginDimensionSpacePoint::fromDimensionSpacePoint($point);
+        try {
+            $contentRepository->handle(CreateNodeAggregateWithNode::create(
+                $workspace,
                 $nodeAggregateId,
                 $nodeTypeName,
                 $origin,
@@ -370,31 +390,35 @@ final readonly class Nodes
                 $newNode->succeedingSiblingNodeAggregateId?->toNodeAggregateId(),
                 $propertyValues,
             )->withTetheredDescendantNodeAggregateIds($tetheredIds));
+        } catch (AccessDenied) {
+            return ForbiddenResponse::because(sprintf('You may not create a node below the node %s in the workspace %s', $parent->aggregateId->value, $workspace->value));
         } catch (NodeAggregateCurrentlyExists) {
             return ConflictResponse::because($tetheredIds->isEmpty()
                 ? sprintf('There is a node with the aggregate id %s already', $nodeAggregateId->value)
                 : sprintf('There is a node with the aggregate id %s or one of the tetheredDescendantNodeAggregateIds already', $nodeAggregateId->value));
         } catch (NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint) {
-            return ConflictResponse::because(sprintf('The node %s isn\'t in the dimension space point %s', $parent->aggregateId->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return ConflictResponse::because(sprintf('The node %s isn\'t in the dimension space point %s', $parent->aggregateId->value, $point->toJson()));
         } catch (NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException | PropertyCannotBeSet $exception) {
             return UnprocessableContentResponse::because($exception->getMessage());
         }
-        if ($failed !== null) {
-            return $failed;
-        }
         // CreateNodeAggregateWithNode takes references as well, but doesn't check them (targets, constraints), SetNodeReferences does
         if ($newNode->references !== []) {
+            $failed = null;
             try {
-                $failed = $this->send($parent, $action, SetNodeReferences::create($parent->workspaceName, $nodeAggregateId, $origin, $referencesToWrite));
+                $contentRepository->handle(SetNodeReferences::create($workspace, $nodeAggregateId, $origin, $referencesToWrite));
+            } catch (AccessDenied) {
+                $failed = sprintf('You may not create a node below the node %s in the workspace %s', $parent->aggregateId->value, $workspace->value);
             } catch (ReferenceCannotBeSet | NodeAggregateCurrentlyDoesNotExist | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint | NodeAggregateIsRoot $exception) {
-                $failed = UnprocessableContentResponse::because($exception->getMessage());
+                $failed = $exception->getMessage();
             }
             if ($failed !== null) {
-                return UnprocessableContentResponse::because(sprintf('The node %s was created without its references, which can\'t be set: %s', $nodeAggregateId->value, $failed->body()->detail));
+                return UnprocessableContentResponse::because(sprintf('The node %s was created without its references, which can\'t be set: %s', $nodeAggregateId->value, $failed));
             }
         }
-        $created = $this->reread($parent, $nodeAggregateId);
-        return $created instanceof Schema\Node ? NodeCreatedResponse::node($created) : $created;
+        $created = $subgraph->findNodeById($nodeAggregateId);
+        return $created !== null
+            ? NodeCreatedResponse::node(Schema\Node::from($created))
+            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
     }
 
     #[Operation(
@@ -541,21 +565,44 @@ final readonly class Nodes
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
         }
-        $nodeType = $this->nodeType($node);
-        if (!$nodeType instanceof NodeType\NodeType) {
-            return $nodeType;
+        $nodeType = $contentRepository->getNodeTypeManager()->getNodeType($node->nodeTypeName);
+        if ($nodeType === null) {
+            return UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
         }
         // NodePropertiesUpdate only validated the body, a map schematic can't build
         /** @var array<string, mixed> $values */
         $values = json_decode((string)$request->getBody(), true, flags: JSON_THROW_ON_ERROR);
-        return $this->setProperties($node, $nodeType, $values) ?? $this->reread($node);
+        try {
+            $propertyValues = $this->propertyValues->toWrite($nodeType, $values);
+        } catch (InvalidPropertyValue $exception) {
+            return UnprocessableContentResponse::because($exception->getMessage());
+        }
+        // the content repository rejects a command without changes
+        if ($values !== []) {
+                try {
+                    // in the requested point, not the node's origin: the content repository decides whether it may be changed there
+                    $contentRepository->handle(SetNodeProperties::create($workspace, $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $propertyValues));
+                } catch (AccessDenied) {
+                    return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
+                } catch (DimensionSpacePointIsNotYetOccupied) {
+                    // the node only shines through in the requested point, Neos' UI creates the variant silently
+                    return ConflictResponse::because(sprintf('The node is shown in the dimension space point %s with the content of %s, create a variant in %1$s first', $point->toJson(), $node->originDimensionSpacePoint->toJson()));
+                } catch (PropertyCannotBeSet $exception) {
+                    // PropertyValues checks the same, in case they disagree
+                    return UnprocessableContentResponse::because($exception->getMessage());
+                }
+        }
+        $changed = $subgraph->findNodeById($node->aggregateId);
+        return $changed !== null
+            ? Schema\Node::from($changed)
+            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/uripathsegment',
         method: 'POST',
         summary: 'Generate the URI path segment of a document',
-        description: 'Sets the uriPathSegment property of the document in the workspace and dimension space point to one generated from the text, else from its title, as the Neos backend\'s "sync" button does: transliterated in the language of the dimension space point (ä becomes ae in German), lowercase, with dashes. Not unique among its siblings, the backend\'s isn\'t either. Like updateNodeProperties otherwise, the response is the node as getNode returns it without include. A node that isn\'t a document with a uriPathSegment property or nothing to generate it from (no text and no title) is a 422.',
+        description: 'Sets the uriPathSegment property of the document in the workspace and dimension space point to one generated from the text, else from its label (usually its title), as the Neos backend\'s "sync" button does (NodeUriPathSegmentGenerator): transliterated in the language of the node\'s origin, the dimension space point whose content it shows (ä becomes ae in German), lowercase, with dashes. Not unique among its siblings, the backend\'s isn\'t either. Like updateNodeProperties otherwise, the response is the node as getNode returns it without include. A node that isn\'t a document with a uriPathSegment property or nothing to generate it from (e.g. a text "!!!") is a 422.',
         operationId: 'generateNodeUriPathSegment',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -566,8 +613,8 @@ final readonly class Nodes
         Schema\NodeAggregateId $nodeAggregateId,
         #[Parameter(in: 'query', description: 'The workspace to change the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
-        #[RequestBody(description: 'What to generate it from, {} for the title')] NodeUriPathSegmentGenerate $source,
-        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, its language the one to transliterate in, as JSON. If omitted, as for getNode')]
+        #[RequestBody(description: 'What to generate it from, {} for the label')] NodeUriPathSegmentGenerate $source,
+        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON. If omitted, as for getNode')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
@@ -612,25 +659,51 @@ final readonly class Nodes
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
         }
-        $nodeType = $this->nodeType($node);
-        if (!$nodeType instanceof NodeType\NodeType) {
-            return $nodeType;
+        $nodeType = $contentRepository->getNodeTypeManager()->getNodeType($node->nodeTypeName);
+        if ($nodeType === null) {
+            return UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
         }
-        if (!UriPathSegments::appliesTo($nodeType)) {
+        if (!$nodeType->isOfType(NodeTypeNameFactory::NAME_DOCUMENT) || !$nodeType->hasProperty('uriPathSegment')) {
             return UnprocessableContentResponse::because(sprintf('The node %s is no document with a uriPathSegment property', $node->aggregateId->value));
         }
-        $uriPathSegment = $this->uriPathSegmentOf($node, $source->text);
-        if ($uriPathSegment === '') {
-            return UnprocessableContentResponse::because(sprintf('There is nothing to generate the uriPathSegment of the node %s from, it has no title', $node->aggregateId->value));
+        // as the Neos backend's "sync" button does: from the text, else the node's label, in the language of its origin;
+        // a blank text counts as none
+        try {
+            $uriPathSegment = $this->nodeUriPathSegmentGenerator->generateUriPathSegment($node, trim($source->text ?? '') !== '' ? $source->text : null);
+        } catch (InvalidLocaleIdentifierException) {
+            return UnprocessableContentResponse::because(sprintf('The language of the dimension space point %s is no locale to transliterate in', $node->originDimensionSpacePoint->toJson()));
         }
-        return $this->setProperties($node, $nodeType, ['uriPathSegment' => $uriPathSegment]) ?? $this->reread($node);
+        if ($uriPathSegment === '') {
+            return UnprocessableContentResponse::because(sprintf('There is nothing to generate the uriPathSegment of the node %s from', $node->aggregateId->value));
+        }
+        try {
+            $propertyValues = $this->propertyValues->toWrite($nodeType, ['uriPathSegment' => $uriPathSegment]);
+        } catch (InvalidPropertyValue $exception) {
+            return UnprocessableContentResponse::because($exception->getMessage());
+        }
+        try {
+            // in the requested point, not the node's origin: the content repository decides whether it may be changed there
+            $contentRepository->handle(SetNodeProperties::create($workspace, $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $propertyValues));
+        } catch (AccessDenied) {
+            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
+        } catch (DimensionSpacePointIsNotYetOccupied) {
+            // the node only shines through in the requested point, Neos' UI creates the variant silently
+            return ConflictResponse::because(sprintf('The node is shown in the dimension space point %s with the content of %s, create a variant in %1$s first', $point->toJson(), $node->originDimensionSpacePoint->toJson()));
+        } catch (PropertyCannotBeSet $exception) {
+            // PropertyValues checks the same, in case they disagree
+            return UnprocessableContentResponse::because($exception->getMessage());
+        }
+        $changed = $subgraph->findNodeById($node->aggregateId);
+        return $changed !== null
+            ? Schema\Node::from($changed)
+            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/uripathsegment',
         method: 'GET',
         summary: 'Preview the URI path segment of a node',
-        description: 'The uriPathSegment generateNodeUriPathSegment would set, without setting it, e.g. while a title is typed: generated from the text, else from the node\'s title, transliterated in the language of the dimension space point in the same way. As there, a node that isn\'t a document with a uriPathSegment property or nothing to generate it from (no text and no title, or e.g. "!!!") is a 422.',
+        description: 'The uriPathSegment generateNodeUriPathSegment would set, without setting it, e.g. while a title is typed: generated from the text, else from the node\'s label (usually its title), transliterated in the language of the node\'s origin in the same way. As there, a node that isn\'t a document with a uriPathSegment property or nothing to generate it from (e.g. a text "!!!") is a 422.',
         operationId: 'getNodeUriPathSegment',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -641,9 +714,9 @@ final readonly class Nodes
         Schema\NodeAggregateId $nodeAggregateId,
         #[Parameter(in: 'query', description: 'The workspace to read the node in, live if omitted')]
         ?Workspaces\Schema\WorkspaceName $workspaceName = null,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, its language the one to transliterate in, as JSON. If omitted, as for getNode')]
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON. If omitted, as for getNode')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
-        #[Parameter(in: 'query', description: 'The text to generate it from, e.g. a title not saved yet. If omitted or empty, the node\'s title')]
+        #[Parameter(in: 'query', description: 'The text to generate it from, e.g. a title not saved yet. If omitted or blank, the node\'s label (usually its title)')]
         ?string $text = null,
     ): Schema\UriPathSegment|NotFoundResponse|BadRequestResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
@@ -688,59 +761,23 @@ final readonly class Nodes
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
         }
-        $nodeType = $this->nodeType($node);
-        if (!$nodeType instanceof NodeType\NodeType) {
-            return $nodeType;
+        $nodeType = $contentRepository->getNodeTypeManager()->getNodeType($node->nodeTypeName);
+        if ($nodeType === null) {
+            return UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
         }
-        if (!UriPathSegments::appliesTo($nodeType)) {
+        if (!$nodeType->isOfType(NodeTypeNameFactory::NAME_DOCUMENT) || !$nodeType->hasProperty('uriPathSegment')) {
             return UnprocessableContentResponse::because(sprintf('The node %s is no document with a uriPathSegment property', $node->aggregateId->value));
         }
-        $uriPathSegment = $this->uriPathSegmentOf($node, $text);
+        // as the Neos backend's "sync" button does: from the text, else the node's label, in the language of its origin;
+        // a blank text counts as none
+        try {
+            $uriPathSegment = $this->nodeUriPathSegmentGenerator->generateUriPathSegment($node, trim($text ?? '') !== '' ? $text : null);
+        } catch (InvalidLocaleIdentifierException) {
+            return UnprocessableContentResponse::because(sprintf('The language of the dimension space point %s is no locale to transliterate in', $node->originDimensionSpacePoint->toJson()));
+        }
         return $uriPathSegment !== ''
             ? new Schema\UriPathSegment($uriPathSegment)
             : UnprocessableContentResponse::because(sprintf('There is nothing to generate the uriPathSegment of the node %s from', $node->aggregateId->value));
-    }
-
-    /**
-     * The uriPathSegment generated for the node as the Neos backend's "sync" button does: from the text, else its title,
-     * '' if there is nothing to generate it from
-     */
-    private function uriPathSegmentOf(ContentGraph\Node $node, ?string $text): string
-    {
-        $title = $node->getProperty('title');
-        foreach ([$text, is_string($title) ? $title : null] as $source) {
-            if ($source !== null && trim($source) !== '') {
-                return $this->uriPathSegments->fromText($source, $node->dimensionSpacePoint);
-            }
-        }
-        return '';
-    }
-
-    /**
-     * Sets the properties as updateNodeProperties does, null if they are set
-     *
-     * @param array<string, mixed> $values
-     */
-    private function setProperties(ContentGraph\Node $node, NodeType\NodeType $nodeType, array $values): ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|null
-    {
-        try {
-            $propertyValues = $this->propertyValues->toWrite($nodeType, $values);
-        } catch (InvalidPropertyValue $exception) {
-            return UnprocessableContentResponse::because($exception->getMessage());
-        }
-        // the content repository rejects a command without changes
-        if ($values === []) {
-            return null;
-        }
-        try {
-            // in the requested point, not the node's origin: the content repository decides whether it may be changed there
-            return $this->send($node, sprintf('change the node %s', $node->aggregateId->value), SetNodeProperties::create($node->workspaceName, $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($node->dimensionSpacePoint), $propertyValues));
-        } catch (DimensionSpacePointIsNotYetOccupied) {
-            return $this->shinesThrough($node);
-        } catch (PropertyCannotBeSet $exception) {
-            // PropertyValues checks the same, in case they disagree
-            return UnprocessableContentResponse::because($exception->getMessage());
-        }
     }
 
     #[Operation(
@@ -805,9 +842,9 @@ final readonly class Nodes
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
         }
-        $nodeType = $this->nodeType($node);
-        if (!$nodeType instanceof NodeType\NodeType) {
-            return $nodeType;
+        $nodeType = $contentRepository->getNodeTypeManager()->getNodeType($node->nodeTypeName);
+        if ($nodeType === null) {
+            return UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
         }
         // NodeReferencesUpdate only validated the body, a map schematic can't build
         /** @var array<string, mixed> $values */
@@ -821,17 +858,20 @@ final readonly class Nodes
         if ($values !== []) {
             try {
                 // in the requested point, as updateProperties: the content repository decides whether it may be changed there
-                $failed = $this->send($node, sprintf('change the node %s', $node->aggregateId->value), SetNodeReferences::create($node->workspaceName, $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($node->dimensionSpacePoint), $referencesToWrite));
+                $contentRepository->handle(SetNodeReferences::create($workspace, $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $referencesToWrite));
+            } catch (AccessDenied) {
+                return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
             } catch (DimensionSpacePointIsNotYetOccupied) {
-                return $this->shinesThrough($node);
+                // the node only shines through in the requested point, Neos' UI creates the variant silently
+                return ConflictResponse::because(sprintf('The node is shown in the dimension space point %s with the content of %s, create a variant in %1$s first', $point->toJson(), $node->originDimensionSpacePoint->toJson()));
             } catch (ReferenceCannotBeSet | NodeAggregateCurrentlyDoesNotExist | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint | NodeAggregateIsRoot $exception) {
                 return UnprocessableContentResponse::because($exception->getMessage());
             }
-            if ($failed !== null) {
-                return $failed;
-            }
         }
-        return $this->reread($node, include: IncludePaths::fromString('references'));
+        $changed = $subgraph->findNodeById($node->aggregateId);
+        return $changed !== null
+            ? Schema\Node::from($changed, IncludePaths::fromString('references'))
+            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
     }
 
     #[Operation(
@@ -896,18 +936,21 @@ final readonly class Nodes
         }
         try {
             // Neos soft removes, never RemoveNodeAggregate in a workspace, see NeosSubtreeTag::removed()
-            return $this->send($node, sprintf('delete the node %s', $node->aggregateId->value), TagSubtree::create(
-                $node->workspaceName,
+            $contentRepository->handle(TagSubtree::create(
+                $workspace,
                 $node->aggregateId,
-                $node->dimensionSpacePoint,
+                $point,
                 NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS,
                 NeosSubtreeTag::removed(),
             ));
+        } catch (AccessDenied) {
+            return ForbiddenResponse::because(sprintf('You may not delete the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
         } catch (NodeAggregateIsTethered) {
             return UnprocessableContentResponse::because(sprintf('The node %s is tethered to its parent, it can only be deleted with it', $node->aggregateId->value));
         } catch (NodeAggregateIsRoot) {
             return UnprocessableContentResponse::because(sprintf('The node %s is a root node, which can\'t be deleted', $node->aggregateId->value));
         }
+        return null;
     }
 
     #[Operation(
@@ -975,14 +1018,18 @@ final readonly class Nodes
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
         }
         try {
-            $failed = $this->send($node, sprintf('change the node %s', $node->aggregateId->value), TagSubtree::create($node->workspaceName, $node->aggregateId, $node->dimensionSpacePoint, NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, $tag->toSubtreeTag()));
+            $contentRepository->handle(TagSubtree::create($workspace, $node->aggregateId, $point, NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, $tag->toSubtreeTag()));
+        } catch (AccessDenied) {
+            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
         } catch (SubtreeIsAlreadyTagged) {
             // idempotent, as for asset tags
-            $failed = null;
         } catch (NodeAggregateIsTethered) {
             return UnprocessableContentResponse::because(sprintf('The node %s is tethered to its parent, it can\'t be tagged %s', $node->aggregateId->value, $tag->value));
         }
-        return $failed ?? $this->reread($node);
+        $changed = $subgraph->findNodeById($node->aggregateId);
+        return $changed !== null
+            ? Schema\Node::from($changed)
+            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
     }
 
     #[Operation(
@@ -1051,11 +1098,16 @@ final readonly class Nodes
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
         }
         try {
-            $failed = $this->send($node, sprintf('change the node %s', $node->aggregateId->value), UntagSubtree::create($node->workspaceName, $node->aggregateId, $node->dimensionSpacePoint, NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, $tag->toSubtreeTag()));
+            $contentRepository->handle(UntagSubtree::create($workspace, $node->aggregateId, $point, NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, $tag->toSubtreeTag()));
+        } catch (AccessDenied) {
+            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
         } catch (SubtreeIsNotTagged) {
             return NotFoundResponse::because(sprintf('The node %s isn\'t tagged %s itself', $node->aggregateId->value, $tag->value));
         }
-        return $failed ?? $this->reread($node);
+        $changed = $subgraph->findNodeById($node->aggregateId);
+        return $changed !== null
+            ? Schema\Node::from($changed)
+            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
     }
 
     #[Operation(
@@ -1180,22 +1232,27 @@ final readonly class Nodes
             return UnprocessableContentResponse::because(sprintf('There is no node type %s', $nodeTypeName->value));
         }
         if ($nodeTypeName->equals($node->nodeTypeName)) {
-            return $this->reread($node);
+            return Schema\Node::from($node);
         }
         try {
             // as Neos UI, which soft removes the child nodes the new node type doesn't allow, see NeosSubtreeTag::removed()
-            $failed = $this->send($node, sprintf('change the node %s', $node->aggregateId->value), ChangeNodeAggregateType::create(
-                $node->workspaceName,
+            $contentRepository->handle(ChangeNodeAggregateType::create(
+                $workspace,
                 $node->aggregateId,
                 $nodeTypeName,
                 new NodeAggregateTypeChangeChildConstraintConflictResolutionMarkWithTagStrategy(NeosSubtreeTag::removed()),
             ));
+        } catch (AccessDenied) {
+            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
         } catch (NodeAggregateIsUntethered $exception) {
             return ConflictResponse::because($exception->getMessage());
         } catch (NodeAggregateIsRoot | NodeAggregateIsTethered | NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException $exception) {
             return UnprocessableContentResponse::because($exception->getMessage());
         }
-        return $failed ?? $this->reread($node);
+        $changed = $subgraph->findNodeById($node->aggregateId);
+        return $changed !== null
+            ? Schema\Node::from($changed)
+            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
     }
 
     #[Operation(
@@ -1287,13 +1344,18 @@ final readonly class Nodes
             return BadRequestResponse::because('Give parentNodeAggregateId or succeedingSiblingNodeAggregateId, or both');
         }
         try {
-            $failed = $this->send($node, sprintf('move the node %s', $node->aggregateId->value), $this->nodeMoveCommand->create($node, $parent, $sibling));
+            $contentRepository->handle($this->nodeMoveCommand->create($node, $parent, $sibling));
+        } catch (AccessDenied) {
+            return ForbiddenResponse::because(sprintf('You may not move the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
         } catch (NodeAggregateDoesCurrentlyNotCoverDimensionSpacePointSet | NodeNameIsAlreadyCovered $exception) {
             return ConflictResponse::because($exception->getMessage());
         } catch (NodeAggregateIsRoot | NodeAggregateIsTethered | NodeConstraintException | NodeAggregateIsDescendant | NodeAggregateIsNoChild | NodeAggregateIsNoSibling $exception) {
             return UnprocessableContentResponse::because($exception->getMessage());
         }
-        return $failed ?? $this->reread($node);
+        $changed = $subgraph->findNodeById($node->aggregateId);
+        return $changed !== null
+            ? Schema\Node::from($changed)
+            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
     }
 
     #[Operation(
@@ -1429,23 +1491,24 @@ final readonly class Nodes
             return UnprocessableContentResponse::because(sprintf('There is no dimension space point %s (the dimensionSpacePoint of the body) in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $targetPoint->toJson(), $node->contentRepositoryId->value));
         }
         // with the visibility the node was read with
-        $target = $contentRepository->getContentGraph($node->workspaceName)->getSubgraph($targetPoint, $node->visibilityConstraints);
+        $target = $contentRepository->getContentGraph($workspace)->getSubgraph($targetPoint, $node->visibilityConstraints);
         $varied = $this->nodeVariation->nodeToVary($node);
         if ($this->nodeVariation->hasVariantIn($varied, OriginDimensionSpacePoint::fromDimensionSpacePoint($targetPoint))) {
             return ConflictResponse::because(sprintf('The node %s has a variant in the dimension space point %s already', $varied->aggregateId->value, $targetPoint->toJson()));
         }
         try {
-            $failed = $this->send($node, sprintf('create variants of the node %s', $varied->aggregateId->value), fn () => $this->nodeVariation->vary($varied, $target, $variant->copyContent === true));
+            $this->nodeVariation->vary($varied, $target, $variant->copyContent === true);
+        } catch (AccessDenied) {
+            return ForbiddenResponse::because(sprintf('You may not create variants of the node %s in the workspace %s', $varied->aggregateId->value, $workspace->value));
         } catch (DimensionSpacePointIsAlreadyOccupied | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint $exception) {
             return ConflictResponse::because($exception->getMessage());
         } catch (NodeAggregateIsRoot | NodeAggregateIsTethered $exception) {
             return UnprocessableContentResponse::because($exception->getMessage());
         }
-        if ($failed !== null) {
-            return $failed;
-        }
-        $created = $this->read($target, $node->aggregateId);
-        return $created instanceof Schema\Node ? NodeCreatedResponse::variant($created) : $created;
+        $created = $target->findNodeById($node->aggregateId);
+        return $created !== null
+            ? NodeCreatedResponse::variant(Schema\Node::from($created))
+            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $targetPoint->toJson()));
     }
 
     #[Operation(
@@ -1519,7 +1582,7 @@ final readonly class Nodes
             return UnprocessableContentResponse::because(sprintf('There is no dimension space point %s (the targetDimensionSpacePoint of the body) in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $targetPoint->toJson(), $node->contentRepositoryId->value));
         }
         // with the visibility the node was read with
-        $targetSubgraph = $contentRepository->getContentGraph($node->workspaceName)->getSubgraph($targetPoint, $node->visibilityConstraints);
+        $targetSubgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($targetPoint, $node->visibilityConstraints);
         $parent = $targetSubgraph->findNodeById($target->parentNodeAggregateId->toNodeAggregateId());
         if ($parent === null) {
             return UnprocessableContentResponse::because(sprintf('There is no node %s (the parentNodeAggregateId of the body) in the workspace %s and the dimension space point %s', $target->parentNodeAggregateId->value, $node->workspaceName->value, $targetPoint->toJson()));
@@ -1531,110 +1594,28 @@ final readonly class Nodes
         }
         $copyId = SharedModel\Node\NodeAggregateId::create();
         try {
-            $failed = $this->send($node, sprintf('copy the node %s below the node %s', $node->aggregateId->value, $parent->aggregateId->value), fn () => $this->nodeDuplicationService->copyNodesRecursively(
-                $node->contentRepositoryId,
-                $node->workspaceName,
-                $node->dimensionSpacePoint,
+            $this->nodeDuplicationService->copyNodesRecursively(
+                $contentRepository->id,
+                $workspace,
+                $point,
                 $node->aggregateId,
                 OriginDimensionSpacePoint::fromDimensionSpacePoint($targetPoint),
                 $parent->aggregateId,
                 $siblingId,
                 // the copy's id, to read it afterwards
                 NodeAggregateIdMapping::fromArray([$node->aggregateId->value => $copyId]),
-            ));
+            );
+        } catch (AccessDenied) {
+            return ForbiddenResponse::because(sprintf('You may not copy the node %s below the node %s in the workspace %s', $node->aggregateId->value, $parent->aggregateId->value, $workspace->value));
         } catch (NodeAggregateCurrentlyExists | NodeNameIsAlreadyCovered | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint | DimensionSpacePointIsNotYetOccupied | TetheredNodesCannotBePartiallyCopied $exception) {
             return ConflictResponse::because($exception->getMessage());
         } catch (NodeAggregateCurrentlyDoesNotExist | NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException | PropertyCannotBeSet | ReferenceCannotBeSet $exception) {
             return UnprocessableContentResponse::because($exception->getMessage());
         }
-        if ($failed !== null) {
-            return $failed;
-        }
-        $copy = $this->read($targetSubgraph, $copyId);
-        return $copy instanceof Schema\Node ? NodeCreatedResponse::copy($copy) : $copy;
-    }
-
-    /**
-     * Sends the command (or runs the writes) for the node, a 403 if the account may not (AccessDenied: its workspace
-     * roles or node privileges), null if it was sent. The command's other exceptions are up to the operation
-     *
-     * @param string $action what the account may not do, e.g. "change the node …"
-     * @param CommandInterface|\Closure(): void $write
-     */
-    private function send(ContentGraph\Node $node, string $action, CommandInterface|\Closure $write): ?ForbiddenResponse
-    {
-        try {
-            $write instanceof CommandInterface ? $this->contentRepositoryRegistry->get($node->contentRepositoryId)->handle($write) : $write();
-        } catch (AccessDenied) {
-            return ForbiddenResponse::because(sprintf('You may not %s in the workspace %s', $action, $node->workspaceName->value));
-        }
-        return null;
-    }
-
-    /**
-     * The 409 of a command whose origin is the requested point (DimensionSpacePointIsNotYetOccupied): the node only
-     * shines through there, Neos' UI creates the variant silently
-     */
-    private function shinesThrough(ContentGraph\Node $node): ConflictResponse
-    {
-        return ConflictResponse::because(sprintf(
-            'The node is shown in the dimension space point %s with the content of %s, create a variant in %1$s first',
-            $node->dimensionSpacePoint->toJson(),
-            $node->originDimensionSpacePoint->toJson(),
-        ));
-    }
-
-    /**
-     * The node's node type, a 422 if it doesn't exist anymore: writing properties and references needs it
-     */
-    private function nodeType(ContentGraph\Node $node): NodeType\NodeType|UnprocessableContentResponse
-    {
-        return $this->contentRepositoryRegistry->get($node->contentRepositoryId)->getNodeTypeManager()->getNodeType($node->nodeTypeName)
-            ?? UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
-    }
-
-    /**
-     * The node read again after a write, nodes are read-only: the node itself, or another one in its subgraph (one it
-     * created)
-     */
-    private function reread(ContentGraph\Node $node, ?SharedModel\Node\NodeAggregateId $nodeAggregateId = null, ?IncludePaths $include = null): Schema\Node|NotFoundResponse
-    {
-        return $this->read($this->contentRepositoryRegistry->subgraphForNode($node), $nodeAggregateId ?? $node->aggregateId, $include);
-    }
-
-    /**
-     * The node in the subgraph as Node, a 404 if there is none the account may read
-     */
-    private function read(ContentSubgraphInterface $subgraph, SharedModel\Node\NodeAggregateId $nodeAggregateId, ?IncludePaths $include = null): Schema\Node|NotFoundResponse
-    {
-        $node = $subgraph->findNodeById($nodeAggregateId);
-        return $node !== null
-            ? Schema\Node::from($node, $include)
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
-    }
-
-    /**
-     * The tethered descendants' ids of the body as the content repository takes them, a 422 for a path the node type
-     * has no tethered descendant at, or an id given twice or the node's own: the content repository checks neither
-     *
-     * @param array<string, string> $byPath
-     */
-    private static function tetheredDescendantNodeAggregateIds(array $byPath, NodeType\NodeType $nodeType, SharedModel\Node\NodeAggregateId $nodeAggregateId, NodeType\NodeTypeManager $nodeTypeManager): NodeAggregateIdsByNodePaths|UnprocessableContentResponse
-    {
-        try {
-            $ids = NodeAggregateIdsByNodePaths::fromArray($byPath);
-        } catch (\InvalidArgumentException $exception) {
-            return UnprocessableContentResponse::because(sprintf('The tetheredDescendantNodeAggregateIds are invalid: %s', $exception->getMessage()));
-        }
-        $unknown = array_diff(array_keys($ids->getNodeAggregateIds()), array_keys(NodeAggregateIdsByNodePaths::createForNodeType($nodeType->name, $nodeTypeManager)->getNodeAggregateIds()));
-        if ($unknown !== []) {
-            return UnprocessableContentResponse::because(sprintf('The node type %s has no tethered descendant at %s (tetheredDescendantNodeAggregateIds)', $nodeType->name->value, implode(', ', $unknown)));
-        }
-        $values = array_map(static fn (SharedModel\Node\NodeAggregateId $id) => $id->value, array_values($ids->getNodeAggregateIds()));
-        if (count(array_unique($values)) !== count($values) || in_array($nodeAggregateId->value, $values, true)) {
-            return UnprocessableContentResponse::because('The tetheredDescendantNodeAggregateIds must differ from each other and from the node\'s nodeAggregateId');
-        }
-        return $ids;
+        $copy = $targetSubgraph->findNodeById($copyId);
+        return $copy !== null
+            ? NodeCreatedResponse::copy(Schema\Node::from($copy))
+            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $copyId->value, $workspace->value, $targetPoint->toJson()));
     }
 
     /**
