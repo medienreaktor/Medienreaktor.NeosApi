@@ -4,18 +4,16 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\AssetTags;
 
-use Neos\Api\Endpoint\AssetTags\Domain\AssetTagResolver;
-use Neos\Api\Endpoint\AssetTags\Domain\AssetTagTree;
 use Neos\Api\Endpoint\AssetTags\RequestBody\AssetTagCreate;
 use Neos\Api\Endpoint\AssetTags\RequestBody\AssetTagUpdate;
 use Neos\Api\Endpoint\AssetTags\Response\AssetTagCreatedResponse;
+use Neos\Api\Endpoint\AssetTags\Response\AssetTagListingResponse;
+use Neos\Api\Endpoint\AssetTags\Response\AssetTagResponse;
 use Neos\Api\Infrastructure\Http\JsonBody;
-use Neos\Api\Infrastructure\Media\AssetTagFinder;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
-use Neos\Api\Shared\Schema\ListingMeta;
 use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Media\Domain\Model;
 use Neos\Media\Domain\Repository\AssetRepository;
@@ -32,8 +30,6 @@ final readonly class AssetTags
 {
     public function __construct(
         private TagRepository $tagRepository,
-        private AssetTagFinder $assetTagFinder,
-        private AssetTagResolver $assetTagResolver,
         private AssetRepository $assetRepository,
         private PersistenceManagerInterface $persistenceManager,
     ) {
@@ -43,16 +39,17 @@ final readonly class AssetTags
         path: '/assettags',
         method: 'GET',
         summary: 'List the asset tags',
-        description: 'All tags of the media library as a tree: the tags at the root in data, each with its child tags in children, sorted by label. meta.total counts all tags. The tags, and the assets assetCount counts, are the account\'s, as Neos\' media privileges allow.',
+        description: 'All tags of the media library as a tree: the tags at the root in data, each with its child tags in children, sorted by label. meta.total counts all tags. The tags are the account\'s, as Neos\' media privileges allow; assetCount counts as Neos does, also assets the account can\'t see.',
         operationId: 'listAssetTags',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETTAGS_READ],
         ],
     )]
-    public function list(): Schema\AssetTagListing
+    public function list(): AssetTagListingResponse
     {
-        $tree = $this->tree();
-        return new Schema\AssetTagListing($tree->roots(), new ListingMeta($tree->count()));
+        /** @var iterable<Model\Tag> $tags */
+        $tags = $this->tagRepository->findAll();
+        return AssetTagListingResponse::from($tags, $this->assetRepository);
     }
 
     #[Operation(
@@ -70,16 +67,16 @@ final readonly class AssetTags
     ): AssetTagCreatedResponse|UnprocessableContentResponse {
         $parent = null;
         if ($newTag->parentId !== null) {
-            $parent = $this->assetTagResolver->resolveReference($newTag->parentId);
-            if ($parent instanceof UnprocessableContentResponse) {
-                return $parent;
+            $parent = $this->tagRepository->findByIdentifier($newTag->parentId->value);
+            if (!$parent instanceof Model\Tag) {
+                return UnprocessableContentResponse::because(sprintf('There is no asset tag with the ID %s', $newTag->parentId->value));
             }
         }
         $tag = new Model\Tag($newTag->label->value);
         $newTag->applyTo($tag, $parent);
         $this->tagRepository->add($tag);
         $this->persistenceManager->persistAll();
-        return new AssetTagCreatedResponse($this->assetTag($tag));
+        return AssetTagCreatedResponse::from($tag, $this->assetRepository);
     }
 
     #[Operation(
@@ -92,10 +89,13 @@ final readonly class AssetTags
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETTAGS_READ],
         ],
     )]
-    public function get(Schema\AssetTagId $assetTagId): Schema\AssetTag|NotFoundResponse
+    public function get(Schema\AssetTagId $assetTagId): AssetTagResponse|NotFoundResponse
     {
-        $tag = $this->assetTagResolver->resolve($assetTagId);
-        return $tag instanceof Model\Tag ? $this->assetTag($tag) : $tag;
+        $tag = $this->tagRepository->findByIdentifier($assetTagId->value);
+        if (!$tag instanceof Model\Tag) {
+            return NotFoundResponse::because(sprintf('There is no asset tag with the ID %s', $assetTagId->value));
+        }
+        return AssetTagResponse::from($tag, $this->assetRepository);
     }
 
     #[Operation(
@@ -112,10 +112,10 @@ final readonly class AssetTags
         Schema\AssetTagId $assetTagId,
         #[RequestBody(description: 'The changes')] AssetTagUpdate $patch,
         ServerRequestInterface $request,
-    ): Schema\AssetTag|NotFoundResponse|UnprocessableContentResponse {
-        $tag = $this->assetTagResolver->resolve($assetTagId);
-        if ($tag instanceof NotFoundResponse) {
-            return $tag;
+    ): AssetTagResponse|NotFoundResponse|UnprocessableContentResponse {
+        $tag = $this->tagRepository->findByIdentifier($assetTagId->value);
+        if (!$tag instanceof Model\Tag) {
+            return NotFoundResponse::because(sprintf('There is no asset tag with the ID %s', $assetTagId->value));
         }
         // AssetTagUpdate can't tell a parentId null from one left out
         if (JsonBody::has($request, 'parentId')) {
@@ -124,9 +124,9 @@ final readonly class AssetTags
                 // orphans (orphanRemoval), which would delete it. The children are read from the parent column again
                 ObjectAccess::setProperty($tag, 'parent', null, true);
             } else {
-                $parent = $this->assetTagResolver->resolveReference($patch->parentId);
-                if ($parent instanceof UnprocessableContentResponse) {
-                    return $parent;
+                $parent = $this->tagRepository->findByIdentifier($patch->parentId->value);
+                if (!$parent instanceof Model\Tag) {
+                    return UnprocessableContentResponse::because(sprintf('There is no asset tag with the ID %s', $patch->parentId->value));
                 }
                 for ($ancestor = $parent; $ancestor !== null; $ancestor = $ancestor->getParent()) {
                     if ($ancestor === $tag) {
@@ -141,7 +141,7 @@ final readonly class AssetTags
         $patch->applyTo($tag);
         $this->tagRepository->update($tag);
         $this->persistenceManager->persistAll();
-        return $this->assetTag($tag);
+        return AssetTagResponse::from($tag, $this->assetRepository);
     }
 
     #[Operation(
@@ -156,12 +156,17 @@ final readonly class AssetTags
     )]
     public function delete(Schema\AssetTagId $assetTagId): ?NotFoundResponse
     {
-        $tag = $this->assetTagResolver->resolve($assetTagId);
-        if ($tag instanceof NotFoundResponse) {
-            return $tag;
+        $tag = $this->tagRepository->findByIdentifier($assetTagId->value);
+        if (!$tag instanceof Model\Tag) {
+            return NotFoundResponse::because(sprintf('There is no asset tag with the ID %s', $assetTagId->value));
+        }
+        // the tag and its descendants, parents before their children
+        $subtree = [$tag];
+        for ($i = 0; $i < count($subtree); $i++) {
+            array_push($subtree, ...$subtree[$i]->getChildren()->toArray());
         }
         // deepest first: the children remove orphans (orphanRemoval) anyway, but not from the assets
-        foreach (array_reverse(self::subtree($tag)) as $removed) {
+        foreach (array_reverse($subtree) as $removed) {
             /** @var iterable<Model\Asset> $assets */
             $assets = $this->assetRepository->findByTag($removed);
             foreach ($assets as $asset) {
@@ -172,29 +177,5 @@ final readonly class AssetTags
         }
         $this->persistenceManager->persistAll();
         return null;
-    }
-
-    private function assetTag(Model\Tag $tag): Schema\AssetTag
-    {
-        return $this->tree()->assetTag($tag);
-    }
-
-    private function tree(): AssetTagTree
-    {
-        return new AssetTagTree($this->assetTagFinder->findAll(), $this->assetTagFinder->assetCounts(), $this->persistenceManager);
-    }
-
-    /**
-     * The tag and its descendants, parents before their children
-     *
-     * @return list<Model\Tag>
-     */
-    private static function subtree(Model\Tag $tag): array
-    {
-        $tags = [$tag];
-        foreach ($tag->getChildren() as $child) {
-            array_push($tags, ...self::subtree($child));
-        }
-        return $tags;
     }
 }

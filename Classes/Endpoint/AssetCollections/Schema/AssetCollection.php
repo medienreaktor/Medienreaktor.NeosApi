@@ -18,7 +18,7 @@ use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 final readonly class AssetCollection implements ProvidesSchema
 {
     /**
-     * @param int $assetCount how many assets are in the collection, counted as Neos does (AssetRepository::countByAssetCollection())
+     * @param int $assetCount how many assets are in the collection, counted as Neos does: also the ones the account can't see
      * @param AssetTagReferenceList $tags the tags of the collection, sorted by label, read-only in the API
      */
     public function __construct(
@@ -35,7 +35,7 @@ final readonly class AssetCollection implements ProvidesSchema
             AssetCollectionId::fromString($persistenceManager->getIdentifierByObject($assetCollection)),
             AssetCollectionTitle::fromString($assetCollection->getTitle()),
             $assetRepository->countByAssetCollection($assetCollection),
-            AssetTagReferenceList::from($assetCollection->getTags(), $persistenceManager),
+            AssetTagReferenceList::from($assetCollection->getTags()),
         );
     }
 

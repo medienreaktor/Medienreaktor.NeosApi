@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\AssetTags\Schema;
 
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Media\Domain\Model;
@@ -21,10 +20,10 @@ final readonly class AssetTagReference implements ProvidesSchema
     ) {
     }
 
-    public static function from(Model\Tag $tag, PersistenceManagerInterface $persistenceManager): self
+    public static function from(Model\Tag $tag): self
     {
         return new self(
-            AssetTagId::fromString($persistenceManager->getIdentifierByObject($tag)),
+            AssetTagId::fromTag($tag),
             AssetTagLabel::fromString($tag->getLabel()),
         );
     }

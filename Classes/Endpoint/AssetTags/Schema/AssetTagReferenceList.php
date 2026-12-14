@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\AssetTags\Schema;
 
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Media\Domain\Model;
@@ -30,13 +29,13 @@ final readonly class AssetTagReferenceList implements ProvidesSchema, \IteratorA
     /**
      * @param iterable<Model\Tag> $tags
      */
-    public static function from(iterable $tags, PersistenceManagerInterface $persistenceManager): self
+    public static function from(iterable $tags): self
     {
         $tags = [...$tags];
         usort($tags, static fn (Model\Tag $a, Model\Tag $b) => strcasecmp($a->getLabel(), $b->getLabel()));
         $items = [];
         foreach ($tags as $tag) {
-            $items[] = AssetTagReference::from($tag, $persistenceManager);
+            $items[] = AssetTagReference::from($tag);
         }
         return new self(...$items);
     }

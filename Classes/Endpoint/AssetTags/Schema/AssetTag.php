@@ -10,18 +10,19 @@ use Neos\JsonSchema\ObjectSchema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\Support\ObjectProperties;
+use Neos\Media\Domain\Model;
+use Neos\Media\Domain\Repository\AssetRepository;
 
 /**
  * A tag of the media library with its child tags, tags form a tree
  *
- * children contains AssetTag itself, see AssetTagList: so the schema is written out. AssetTagTree makes it, from all
- * tags at once
+ * children contains AssetTag itself, see AssetTagList: so the schema is written out
  */
 final readonly class AssetTag implements ProvidesSchema
 {
     /**
      * @param AssetTagId|null $parentId the parent tag, null for a tag at the root
-     * @param int $assetCount how many assets have the tag
+     * @param int $assetCount how many assets have the tag, counted as Neos does: also the ones the account can't see
      * @param AssetTagList $children typed iterable, not AssetTagList, see there
      */
     public function __construct(
@@ -33,6 +34,21 @@ final readonly class AssetTag implements ProvidesSchema
     ) {
     }
 
+    /**
+     * The tag with its descendants, as far as the account may see them
+     */
+    public static function from(Model\Tag $tag, AssetRepository $assetRepository): self
+    {
+        $parent = $tag->getParent();
+        return new self(
+            AssetTagId::fromTag($tag),
+            $tag->getLabel(),
+            $parent !== null ? AssetTagId::fromTag($parent) : null,
+            $assetRepository->countByTag($tag),
+            AssetTagList::from($tag->getChildren(), $assetRepository),
+        );
+    }
+
     public static function schema(): Schema
     {
         static $schema = null;
@@ -42,7 +58,7 @@ final readonly class AssetTag implements ProvidesSchema
                 id: AssetTagId::schema(),
                 label: AssetTagLabel::schema(),
                 parentId: Nullable::wrap(AssetTagId::schema()),
-                assetCount: IntegerSchema::create(description: 'How many assets have the tag, of the ones the account may see', minimum: 0),
+                assetCount: IntegerSchema::create(description: 'How many assets have the tag, counted as Neos does: also the ones the account can\'t see', minimum: 0),
                 // the very schema of AssetTagList, see NodeList
                 children: AssetTagList::schema(),
             ),

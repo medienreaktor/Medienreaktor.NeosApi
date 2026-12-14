@@ -92,7 +92,7 @@ final readonly class Asset implements ProvidesSchema
             $local?->getTitle(),
             $local?->getCaption(),
             $local?->getCopyrightNotice(),
-            $local !== null ? AssetTagReferenceList::from($local->getTags(), $persistenceManager) : null,
+            $local !== null ? AssetTagReferenceList::from($local->getTags()) : null,
             $local !== null ? AssetCollectionReferenceList::from($local->getAssetCollections(), $persistenceManager) : null,
             $local instanceof Model\ImageVariant ? AssetId::fromString($persistenceManager->getIdentifierByObject($local->getOriginalAsset())) : null,
             $local instanceof Model\ImageVariant ? CropRectangle::from($local) : null,

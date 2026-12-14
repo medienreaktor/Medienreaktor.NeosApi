@@ -6,6 +6,8 @@ namespace Neos\Api\Endpoint\AssetTags\Response;
 
 use Neos\Api\Endpoint\AssetTags\Schema\AssetTag;
 use Neos\Api\Shared\Response\CreatedTrait;
+use Neos\Media\Domain\Model;
+use Neos\Media\Domain\Repository\AssetRepository;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
@@ -16,9 +18,14 @@ final readonly class AssetTagCreatedResponse implements ApiResponseWithHeaders
 {
     use CreatedTrait;
 
-    public function __construct(
+    private function __construct(
         private AssetTag $assetTag,
     ) {
+    }
+
+    public static function from(Model\Tag $tag, AssetRepository $assetRepository): self
+    {
+        return new self(AssetTag::from($tag, $assetRepository));
     }
 
     public static function description(): string
