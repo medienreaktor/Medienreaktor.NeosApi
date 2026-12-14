@@ -136,10 +136,9 @@ final readonly class NodeQuery
      *
      * @param ContentGraph\Node $entryPoint the node of entryPoint(), else the default site node
      * @param ContentSubgraphInterface $subgraph the one the entry point was found in
-     * @param FlatDescendantNodes|null $flatDescendantNodes finds the descendant nodes without walking the tree, where it can
      * @return array{list<ContentGraph\Node>, int}
      */
-    public function find(ContentGraph\Node $entryPoint, ContentSubgraphInterface $subgraph, ?FlatDescendantNodes $flatDescendantNodes = null): array
+    public function find(ContentGraph\Node $entryPoint, ContentSubgraphInterface $subgraph): array
     {
         if ($this->hierarchy?->type === HierarchyFilterType::CHILD_OF) {
             $childNodesFilter = Filter\FindChildNodesFilter::create($this->nodeTypes, $this->searchTerm, $this->propertyValue, $this->ordering, $this->pagination);
@@ -167,10 +166,6 @@ final readonly class NodeQuery
         }
         // filterByHierarchy with type descendantOf, or the default site node without an entry point
         $descendantNodesFilter = Filter\FindDescendantNodesFilter::create($this->nodeTypes, $this->searchTerm, $this->propertyValue, $this->ordering, $this->pagination);
-        $found = $flatDescendantNodes?->find($subgraph, $entryPoint->aggregateId, $descendantNodesFilter);
-        if ($found !== null) {
-            return $found;
-        }
         return [
             iterator_to_array($subgraph->findDescendantNodes($entryPoint->aggregateId, $descendantNodesFilter), false),
             $subgraph->countDescendantNodes($entryPoint->aggregateId, Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($descendantNodesFilter)),

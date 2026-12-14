@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Nodes;
 
 use Behat\Transliterator\Transliterator;
-use Doctrine\DBAL\Connection;
 use Neos\Api\Endpoint\ContentRepositories;
-use Neos\Api\Endpoint\Nodes\Domain\FlatDescendantNodesFactory;
 use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
 use Neos\Api\Endpoint\Nodes\Domain\NodeMoveCommand;
 use Neos\Api\Endpoint\Nodes\Domain\NodeQuery;
@@ -130,7 +128,6 @@ final readonly class Nodes
         private NodeRestoration $nodeRestoration,
         private NodeMoveCommand $nodeMoveCommand,
         private NodeDuplicationService $nodeDuplicationService,
-        private Connection $dbal,
     ) {
     }
 
@@ -289,7 +286,7 @@ final readonly class Nodes
                     return NotFoundResponse::because(sprintf('There is no site node of the site %s in the workspace %s and the dimension space point %s', $site->getNodeName()->value, $workspace->value, $point->toJson()));
                 }
             }
-            $found = $query->find($entryPoint, $subgraph, $this->contentRepositoryRegistry->buildService($contentRepository->id, new FlatDescendantNodesFactory($this->dbal)));
+            $found = $query->find($entryPoint, $subgraph);
         }
         [$nodes, $total] = $found;
         return NodeListingResponse::from($nodes, $total, ListingLinks::for($request, $offset, $limit, $total), $include, $hasChildrenOf);

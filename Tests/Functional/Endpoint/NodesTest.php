@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Neos\Api\Tests\Functional\Endpoint;
 
-use Doctrine\DBAL\Connection;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
 use Neos\Api\Endpoint\ContentRepositories\Schema\ContentRepositoryId;
@@ -16,10 +15,6 @@ use Neos\Api\Endpoint\Nodes\Schema\NodeClassification;
 use Neos\Api\Endpoint\Nodes\Schema\NodeTimestamps;
 use Neos\Api\Endpoint\NodeTypes\Schema\NodeTypeName;
 use Neos\Api\Endpoint\Workspaces\Schema\WorkspaceName;
-use Neos\Api\Endpoint\Nodes\Domain\FlatDescendantNodesFactory;
-use Neos\ContentRepository\Core;
-use Neos\ContentRepository\Core\Projection\ContentGraph;
-use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\Neos\Domain\Service\UserService;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -953,7 +948,7 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
-    public function findsDescendantsByLevelAndPositionWithoutWalkingTheTree(): void
+    public function findsDescendantsByLevelAndPosition(): void
     {
         $this->requireLiveWorkspaceAndAdministrator();
         $siteNodeId = $this->siteNodeId();
@@ -991,40 +986,6 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame([[$trackB, $trackA, $spot, $hidden, $deep, $child], 6], $list($title + ['sort' => '-properties.title']));
         self::assertSame([[$trackA, $hidden, $trackB, $child, $spot, $deep], 6], $list($title + ['sort' => 'properties.notThere']));
 
-        // the same nodes as the tree walk of findDescendantNodes(), on the same levels in the same order
-        $this->withoutAuthorizationChecks(function () use ($siteNodeId, $trackA) {
-            $contentRepository = $this->contentRepository();
-            $flatDescendantNodes = $this->objectManager->get(ContentRepositoryRegistry::class)->buildService($contentRepository->id, new FlatDescendantNodesFactory($this->objectManager->get(Connection::class)));
-            foreach ([ContentGraph\VisibilityConstraints::default(), ContentGraph\VisibilityConstraints::createEmpty()] as $visibilityConstraints) {
-                $subgraph = $contentRepository->getContentGraph(Core\SharedModel\Workspace\WorkspaceName::forLive())->getSubgraph(Core\DimensionSpace\DimensionSpacePoint::fromArray(['language' => 'en_US']), $visibilityConstraints);
-                $level = static fn (ContentGraph\Node $node) => $subgraph->countAncestorNodes($node->aggregateId, ContentGraph\Filter\CountAncestorNodesFilter::create());
-                foreach (
-                    [
-                    [$siteNodeId, []],
-                    [$siteNodeId, ['nodeTypes' => 'Neos.Neos:Document']],
-                    [$siteNodeId, ['nodeTypes' => 'Neos.Neos:Document', 'propertyValue' => 'title *=~ "track"']],
-                    [$siteNodeId, ['nodeTypes' => 'Neos.Neos:Document', 'propertyValue' => 'title *= "Track" OR title ^= "Other"']],
-                    [$siteNodeId, ['nodeTypes' => 'Neos.Neos:Document', 'propertyValue' => 'NOT (title *=~ "track")']],
-                    [$siteNodeId, ['nodeTypes' => '!Neos.Neos:ContentCollection', 'searchTerm' => 'track']],
-                    [$siteNodeId, ['nodeTypes' => 'Neos.Neos:Document', 'pagination' => ['limit' => 3, 'offset' => 2]]],
-                    [$siteNodeId, ['nodeTypes' => 'Neos.Neos:Document', 'ordering' => [['type' => 'propertyName', 'field' => 'title', 'direction' => 'DESCENDING']]]],
-                    [$siteNodeId, ['nodeTypes' => 'Neos.Neos:Document', 'ordering' => [['type' => 'timestampField', 'field' => 'CREATED', 'direction' => 'ASCENDING']], 'pagination' => ['limit' => 4, 'offset' => 1]]],
-                    [$trackA, []],
-                    ] as [$entryPoint, $filter]
-                ) {
-                    $filter = ContentGraph\Filter\FindDescendantNodesFilter::create(...$filter);
-                    $walked = iterator_to_array($subgraph->findDescendantNodes(Core\SharedModel\Node\NodeAggregateId::fromString($entryPoint), $filter), false);
-                    $found = $flatDescendantNodes->find($subgraph, Core\SharedModel\Node\NodeAggregateId::fromString($entryPoint), $filter);
-                    self::assertNotNull($found);
-                    $message = (string)json_encode([$entryPoint, $filter]);
-                    self::assertSame($subgraph->countDescendantNodes(Core\SharedModel\Node\NodeAggregateId::fromString($entryPoint), ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter)), $found[1], $message);
-                    // equal levels and positions are in no particular order in findDescendantNodes()
-                    self::assertSame(array_map($level, $walked), array_map($level, $found[0]), $message);
-                    $ids = static fn (array $nodes) => array_map(static fn (ContentGraph\Node $node) => $node->aggregateId->value, $nodes);
-                    self::assertEqualsCanonicalizing($ids($walked), $ids($found[0]), $message);
-                }
-            }
-        });
     }
 
     #[Test]
