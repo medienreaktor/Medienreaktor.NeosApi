@@ -6,6 +6,7 @@ namespace Neos\Api\Endpoint\Workspaces;
 
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\Nodes;
+use Neos\Api\Endpoint\Nodes\Domain\NodeQuery;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeTypeCriteria;
 use Neos\Api\Endpoint\Workspaces\Domain\ChangeDiffer;
@@ -1144,9 +1145,11 @@ final readonly class Workspaces
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
     ): Schema\PaginatedChangeListing|BadRequestResponse|NotFoundResponse|ServerErrorResponse {
-        $query = ChangeQuery::create($filterByDocument, $filterBySite, $filterByChangeType, $filterByNodeType, $offset ?? Offset::none(), $limit ?? Limit::default());
-        if ($query instanceof BadRequestResponse) {
-            return $query;
+        // the parameters' syntax first, a 400 before anything is looked up
+        try {
+            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
         }
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
@@ -1154,6 +1157,10 @@ final readonly class Workspaces
             return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
+        }
+        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $contentRepository->getNodeTypeManager()) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s (filterByNodeType)', implode(', ', $unknownNodeTypes)));
         }
         // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
         $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
@@ -1171,7 +1178,7 @@ final readonly class Workspaces
             return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         }
         $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
-        return $query->page(
+        return ChangeQuery::create($filterByDocument, $filterBySite, $filterByChangeType, $nodeTypes, $offset ?? Offset::none(), $limit ?? Limit::default())->page(
             $request,
             $this->workspacePublishingService->pendingWorkspaceChanges($workspace->contentRepository->id, $workspace->workspace->workspaceName),
             $workspace,
@@ -1268,10 +1275,11 @@ final readonly class Workspaces
         #[Parameter(in: 'query', description: 'Only the SubtreeWasTagged and SubtreeWasUntagged events of these tags, comma-separated, e.g. removed for deletions and restorations, disabled for hiding and showing')]
         ?SubtreeTags $filterByTag = null,
     ): Schema\PaginatedEventListing|BadRequestResponse|NotFoundResponse|ServerErrorResponse|ConflictResponse {
-        $query = EventQuery::create($after, $limit ?? Limit::default(), $sort, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, $this->maxEventsRead);
-        if ($query instanceof BadRequestResponse) {
-            return $query;
+        // the parameters' syntax first, a 400 before anything is looked up
+        if ($sort !== null && !in_array($sort->value, EventQuery::SORTS, true)) {
+            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by %s', $sort->value, implode(' or ', EventQuery::SORTS)));
         }
+        $query = EventQuery::create($after, $limit ?? Limit::default(), $sort, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, $this->maxEventsRead);
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
         } catch (ContentRepositoryNotFoundException) {

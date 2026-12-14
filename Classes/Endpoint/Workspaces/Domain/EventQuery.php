@@ -16,7 +16,6 @@ use Neos\Api\Endpoint\Workspaces\Schema\SequenceNumber;
 use Neos\Api\Infrastructure\Json\JsonValues;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Sort;
-use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\Api\Shared\Schema\CursorListingLinks;
 use Neos\ContentRepository\Core\DimensionSpace\DimensionSpacePoint;
 use Neos\ContentRepository\Core\DimensionSpace\OriginDimensionSpacePoint;
@@ -41,6 +40,11 @@ final readonly class EventQuery
     /**
      * The events with a tag in their payload, for filterByTag
      */
+    /**
+     * The sorts listWorkspaceEvents supports: oldest first (the default) and newest first
+     */
+    public const array SORTS = ['sequenceNumber', '-sequenceNumber'];
+
     private const array TAG_EVENT_TYPES = ['SubtreeWasTagged', 'SubtreeWasUntagged'];
 
     /**
@@ -67,7 +71,7 @@ final readonly class EventQuery
     }
 
     /**
-     * The query, a 400 for a sort other than by sequenceNumber
+     * @param Sort|null $sort one of SORTS, oldest first if null
      */
     public static function create(
         ?SequenceNumber $after,
@@ -78,16 +82,8 @@ final readonly class EventQuery
         ?NodeAggregateId $filterByDocument = null,
         ?SubtreeTags $filterByTag = null,
         int $maxRead = self::DEFAULT_MAX_READ,
-    ): self|BadRequestResponse {
-        $newestFirst = match ($sort?->value) {
-            null, 'sequenceNumber' => false,
-            '-sequenceNumber' => true,
-            default => null,
-        };
-        if ($newestFirst === null) {
-            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by sequenceNumber or -sequenceNumber', $sort->value));
-        }
-        return new self($newestFirst, $after, $limit, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, max(1, $maxRead));
+    ): self {
+        return new self($sort?->value === '-sequenceNumber', $after, $limit, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, max(1, $maxRead));
     }
 
     /**
