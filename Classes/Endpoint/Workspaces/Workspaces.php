@@ -13,7 +13,6 @@ use Neos\Api\Endpoint\Workspaces\Domain\ChangeLocator;
 use Neos\Api\Endpoint\Workspaces\Domain\ChangeQuery;
 use Neos\Api\Endpoint\Workspaces\Domain\EventDiffer;
 use Neos\Api\Endpoint\Workspaces\Domain\EventQuery;
-use Neos\Api\Endpoint\Workspaces\Domain\IncludedNodes;
 use Neos\Api\Endpoint\Workspaces\Domain\ReadableWorkspace;
 use Neos\Api\Endpoint\Workspaces\Domain\WorkspaceRoleSubjects;
 use Neos\Api\Endpoint\Workspaces\Parameter\ChangeTypes;
@@ -30,10 +29,8 @@ use Neos\Api\Endpoint\Workspaces\Response\WorkspaceConflictResponse;
 use Neos\Api\Endpoint\Workspaces\Response\WorkspaceCreatedResponse;
 use Neos\Api\Infrastructure\ContentRepository\ContentStreamEvents;
 use Neos\Api\Infrastructure\ContentRepository\ContentStreamEventsFactory;
-use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
-use Neos\Api\Shared\Parameter\IncludePaths;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Offset;
 use Neos\Api\Shared\Parameter\Sort;
@@ -44,6 +41,7 @@ use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Api\Shared\Response\ServerErrorResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\ContentRepository\Core\ContentRepository;
+use Neos\ContentRepository\Core\DimensionSpace\OriginDimensionSpacePoint;
 use Neos\ContentRepository\Core\Feature\Security\Exception\AccessDenied;
 use Neos\ContentRepository\Core\Feature\WorkspaceCommandSkipped;
 use Neos\ContentRepository\Core\Feature\WorkspaceCreation\Exception\BaseWorkspaceDoesNotExist;
@@ -111,7 +109,6 @@ final readonly class Workspaces
         private ContentCacheFlusher $contentCacheFlusher,
         private ChangeDiffer $changeDiffer,
         private WorkspaceRoleSubjects $workspaceRoleSubjects,
-        private ContentSubgraphs $contentSubgraphs,
         private SoftRemovalGarbageCollector $softRemovalGarbageCollector,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.maxRead')]
         ?int $maxEventsRead = null,
@@ -1124,7 +1121,7 @@ final readonly class Workspaces
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/changes',
         method: 'GET',
         summary: 'List the changes of a workspace',
-        description: 'What changed in the workspace compared to its base workspace and isn\'t published yet, one item per node variant (or per node aggregate for changes to all of its variants, like its name or node type), as Neos\' pending changes projection keeps it, sorted by documentAggregateId (the changes of one document together, the ones without a document last), then by aggregate id and dimension space point. documentAggregateId and siteAggregateId are the closest document (the node itself if it is one) and the site of the node in the workspace, found also for hidden and deleted nodes (in the base workspace for a node removed for good), e.g. to group the changes by document as the Neos workspace module does. filterByDocument keeps the changes in a document (of the document itself and its content, not of its child documents), filterBySite the ones in a site, filterByChangeType the ones with one of the kinds of change: filterByChangeType=deleted is the workspace\'s trash, the nodes deleted in it and not published yet, which restoreNode brings back. filterByNodeType the changes of nodes of these node types, e.g. Neos.Neos:Document with filterByChangeType=deleted for the deleted pages. The filters combine. include=diff adds what each change of the page does to its node compared to the base workspace (diff, null if not included). include=node adds the changed node and include=document the node of documentAggregateId, as getNode returns them: in the change\'s origin dimension space point (one the aggregate covers for a change to the whole aggregate), deleted nodes included, else from the base workspace (removed for good in the workspace, its workspaceName tells), null if there is none the account may read. listNodeAncestors lists their ancestors, e.g. for a breadcrumb. The workspace must be one the account may read, by its workspace roles or as the owner. Changes of a node the account may not read are left out. Changes of a node that no longer exists in the workspace are listed: it has no permissions left to check. offset and limit (25 by default, 100 at most) choose the page of the filtered changes, meta.total counts them, links tell about the other pages.',
+        description: 'What changed in the workspace compared to its base workspace and isn\'t published yet, one item per node variant (or per node aggregate for changes to all of its variants, like its name or node type), as Neos\' pending changes projection keeps it, sorted by documentAggregateId (the changes of one document together, the ones without a document last), then by aggregate id and dimension space point. documentAggregateId and siteAggregateId are the closest document (the node itself if it is one) and the site of the node in the workspace, found also for hidden and deleted nodes (in the base workspace for a node removed for good), e.g. to group the changes by document as the Neos workspace module does. filterByDocument keeps the changes in a document (of the document itself and its content, not of its child documents), filterBySite the ones in a site, filterByChangeType the ones with one of the kinds of change: filterByChangeType=deleted is the workspace\'s trash, the nodes deleted in it and not published yet, which restoreNode brings back. filterByNodeType the changes of nodes of these node types, e.g. Neos.Neos:Document with filterByChangeType=deleted for the deleted pages. The filters combine. getWorkspaceChangeDiff tells what a change does to its node compared to the base workspace, getNode with includeRemoved=true reads the changed node and its document, listNodeAncestors their ancestors, e.g. for a breadcrumb. The workspace must be one the account may read, by its workspace roles or as the owner. Changes of a node the account may not read are left out. Changes of a node that no longer exists in the workspace are listed: it has no permissions left to check. offset and limit (25 by default, 100 at most) choose the page of the filtered changes, meta.total counts them, links tell about the other pages.',
         operationId: 'listWorkspaceChanges',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::WORKSPACES_READ],
@@ -1142,19 +1139,12 @@ final readonly class Workspaces
         ?ChangeTypes $filterByChangeType = null,
         #[Parameter(in: 'query', description: 'Only the changes of nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type, as filterByNodeType of listNodes. Unknown node types are a 400')]
         ?NodeTypeCriteria $filterByNodeType = null,
-        #[Parameter(in: 'query', description: 'What to include beyond each change\'s own fields, comma-separated: diff, what the change does to its node compared to the base workspace, node, the changed node, document, its document')]
-        ?IncludePaths $include = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
     ): Schema\PaginatedChangeListing|BadRequestResponse|NotFoundResponse|ServerErrorResponse {
-        $include ??= IncludePaths::none();
-        $unsupported = $include->unsupported(ChangeQuery::INCLUDE_PATHS);
-        if ($unsupported !== []) {
-            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', ChangeQuery::INCLUDE_PATHS)));
-        }
-        $query = ChangeQuery::create($filterByDocument, $filterBySite, $filterByChangeType, $filterByNodeType, $include, $offset ?? Offset::none(), $limit ?? Limit::default());
+        $query = ChangeQuery::create($filterByDocument, $filterBySite, $filterByChangeType, $filterByNodeType, $offset ?? Offset::none(), $limit ?? Limit::default());
         if ($query instanceof BadRequestResponse) {
             return $query;
         }
@@ -1185,16 +1175,75 @@ final readonly class Workspaces
             $request,
             $this->workspacePublishingService->pendingWorkspaceChanges($workspace->contentRepository->id, $workspace->workspace->workspaceName),
             $workspace,
-            $this->changeDiffer,
-            IncludedNodes::for($query->include(), $workspace, $this->contentSubgraphs, $this->contentRepositoryRegistry),
         );
+    }
+
+    #[Operation(
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/changes/{nodeAggregateId}/diff',
+        method: 'GET',
+        summary: 'Get what a change of a workspace does',
+        description: 'What a change listWorkspaceChanges lists does to its node compared to the base workspace: the node type, name, parent, properties, references and tags before and after, createdVariant for a new variant of a node the base workspace has. The change is the one of the node with originDimensionSpacePoint, the change\'s own: omitted for a change to the whole aggregate, whose originDimensionSpacePoint is null (e.g. a new name or node type). The node is compared as it is in both workspaces, hidden and deleted nodes as well; in the base workspace a variant may be another one shining through. A deleted node has an empty diff, a node the base workspace doesn\'t have is compared to nothing, as is everything in a root workspace like live. The workspace must be one the account may read (else a 404, as an unknown one), the node one the account may read in it (a node that no longer exists in the workspace has no permissions left to check), and the workspace must have the change, else it is a 404 as well. A malformed originDimensionSpacePoint is a 400.',
+        operationId: 'getWorkspaceChangeDiff',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::WORKSPACES_READ],
+        ],
+    )]
+    public function getChangeDiff(
+        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Schema\WorkspaceName $workspaceName,
+        Nodes\Schema\NodeAggregateId $nodeAggregateId,
+        #[Parameter(in: 'query', description: 'The originDimensionSpacePoint of the change as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions. Omitted for a change to the whole aggregate, whose originDimensionSpacePoint is null')]
+        ?Nodes\Schema\DimensionSpacePoint $originDimensionSpacePoint = null,
+    ): Schema\ChangeDiff|BadRequestResponse|NotFoundResponse|ServerErrorResponse {
+        // the parameters' syntax first, a 400 before anything is looked up
+        try {
+            $origin = $originDimensionSpacePoint !== null ? OriginDimensionSpacePoint::fromDimensionSpacePoint($originDimensionSpacePoint->toDimensionSpacePoint()) : null;
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
+            return BadRequestResponse::because(sprintf('originDimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
+        }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
+        $id = $nodeAggregateId->toNodeAggregateId();
+        if (!$workspace->mayReadNodeAggregate($id)) {
+            return NotFoundResponse::because(sprintf('The workspace %s has no change of the node %s %s', $workspaceName->value, $nodeAggregateId->value, $origin !== null ? 'in ' . $origin->toJson() : 'to its whole aggregate'));
+        }
+        foreach ($this->workspacePublishingService->pendingWorkspaceChanges($contentRepository->id, $found->workspaceName) as $change) {
+            if (!$change->nodeAggregateId->equals($id)) {
+                continue;
+            }
+            if ($change->originDimensionSpacePoint === null ? $origin === null : $origin !== null && $change->originDimensionSpacePoint->equals($origin)) {
+                return $this->changeDiffer->diff($workspace, $change);
+            }
+        }
+        return NotFoundResponse::because(sprintf('The workspace %s has no change of the node %s %s', $workspaceName->value, $nodeAggregateId->value, $origin !== null ? 'in ' . $origin->toJson() : 'to its whole aggregate'));
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/events',
         method: 'GET',
         summary: 'List the events of a workspace',
-        description: 'The events of the workspace\'s current content stream: what was changed in it since it was created or last published, discarded or rebased, which each start a new content stream. Oldest first, sort=-sequenceNumber for newest first (sequenceNumber is the only field to sort by). filterByEventType keeps the events of these types, filterByNodeAggregateId the ones about these nodes (the payload\'s nodeAggregateId), filterByDocument the ones in a document (about the document itself and its content, not its child documents: the closest document of the payload\'s node now, as documentAggregateId of the changes), filterByTag the SubtreeWasTagged and SubtreeWasUntagged events of these tags. The filters combine, e.g. filterByTag=removed&filterByEventType=SubtreeWasTagged&filterByNodeAggregateId=… and sort=-sequenceNumber for when and by whom (metadata.initiatingUserId) nodes were deleted. A request reads at most 10000 events (Neos.Api.workspaceEvents.maxRead), and a page with include=diff spans at most as many sequence numbers: a page that gets there ends before it is full, filtered ones may even be empty, and links.next continues after the last event read. So a client follows links.next (newest first until it is null), it doesn\'t stop at a short or empty page or take after from the last event listed. The workspace must be one the account may read, by its workspace roles or as the owner. Events about a node the account may not read are left out. Events about a node that no longer exists in the workspace, e.g. its removal, are listed: it has no permissions left to check. In the events listed, the IDs of other nodes the account may not read (parent, siblings, reference targets, tethered children: every value of a payload key ending in nodeAggregateId or nodeAggregateIds) are null. after and limit (25 by default, 100 at most) choose the page: after is a sequenceNumber, the page has the events after it in the listing\'s order (so newer events oldest first, older ones newest first), links.next has the one of the last event read. Newest first, links.next continues after this page and is null on the last one. Oldest first, links.next is always there, after the last event read or, if there was none, with the same after: a client polling for new events follows it. meta.contentStreamId is the content stream the events are from, meta.forkedFrom where it branched off its base workspace\'s (null for one that wasn\'t forked, e.g. live\'s). include=diff adds what each event changed about its node compared to just before it (diff, null if not included): the value before is the one the latest earlier event of the content stream set (looking back 1000 events before the page at most, Neos.Api.workspaceEvents.diffLookback), else the base workspace\'s current one; where neither has it (no base workspace, as for live, or a node created before the events looked back at) it is unknown and diff.complete is false. include=node adds the node of the payload\'s nodeAggregateId and include=document its closest document, as getNode returns them now (not as they were then): in the dimension space point the event is about (a new variant\'s origin, the node\'s origin, else the first it affects, else one the aggregate covers), deleted nodes included, else from the base workspace, null if there is none the account may read. An after lower than the sequenceNumber of the current content stream\'s first event is from an earlier one: the workspace was published, discarded or rebased since, the events the client has are no longer the workspace\'s, and it is a 409, the client starts over without after.',
+        description: 'The events of the workspace\'s current content stream: what was changed in it since it was created or last published, discarded or rebased, which each start a new content stream. Oldest first, sort=-sequenceNumber for newest first (sequenceNumber is the only field to sort by). filterByEventType keeps the events of these types, filterByNodeAggregateId the ones about these nodes (the payload\'s nodeAggregateId), filterByDocument the ones in a document (about the document itself and its content, not its child documents: the closest document of the payload\'s node now, as documentAggregateId of the changes), filterByTag the SubtreeWasTagged and SubtreeWasUntagged events of these tags. The filters combine, e.g. filterByTag=removed&filterByEventType=SubtreeWasTagged&filterByNodeAggregateId=… and sort=-sequenceNumber for when and by whom (metadata.initiatingUserId) nodes were deleted. A request reads at most 10000 events (Neos.Api.workspaceEvents.maxRead): a page that gets there ends before it is full, filtered ones may even be empty, and links.next continues after the last event read. So a client follows links.next (newest first until it is null), it doesn\'t stop at a short or empty page or take after from the last event listed. The workspace must be one the account may read, by its workspace roles or as the owner. Events about a node the account may not read are left out. Events about a node that no longer exists in the workspace, e.g. its removal, are listed: it has no permissions left to check. In the events listed, the IDs of other nodes the account may not read (parent, siblings, reference targets, tethered children: every value of a payload key ending in nodeAggregateId or nodeAggregateIds) are null. after and limit (25 by default, 100 at most) choose the page: after is a sequenceNumber, the page has the events after it in the listing\'s order (so newer events oldest first, older ones newest first), links.next has the one of the last event read. Newest first, links.next continues after this page and is null on the last one. Oldest first, links.next is always there, after the last event read or, if there was none, with the same after: a client polling for new events follows it. meta.contentStreamId is the content stream the events are from, meta.forkedFrom where it branched off its base workspace\'s (null for one that wasn\'t forked, e.g. live\'s). getWorkspaceEventDiff tells what an event changed about its node, getNode with includeRemoved=true reads the node as it is now. An after lower than the sequenceNumber of the current content stream\'s first event is from an earlier one: the workspace was published, discarded or rebased since, the events the client has are no longer the workspace\'s, and it is a 409, the client starts over without after.',
         operationId: 'listWorkspaceEvents',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::WORKSPACES_READ],
@@ -1210,8 +1259,6 @@ final readonly class Workspaces
         ?Limit $limit = null,
         #[Parameter(in: 'query', description: 'sequenceNumber (oldest first, the default) or -sequenceNumber (newest first)')]
         ?Sort $sort = null,
-        #[Parameter(in: 'query', description: 'What to include beyond each event\'s own fields, comma-separated: diff, what the event changed about its node, node, the node, document, its closest document')]
-        ?IncludePaths $include = null,
         #[Parameter(in: 'query', description: 'Only the events of these types, comma-separated, the short names of the event classes as an event\'s type, e.g. SubtreeWasTagged,SubtreeWasUntagged')]
         ?EventTypes $filterByEventType = null,
         #[Parameter(in: 'query', description: 'Only the events about the nodes with these aggregate ids (the payload\'s nodeAggregateId), comma-separated, at most 100')]
@@ -1221,12 +1268,7 @@ final readonly class Workspaces
         #[Parameter(in: 'query', description: 'Only the SubtreeWasTagged and SubtreeWasUntagged events of these tags, comma-separated, e.g. removed for deletions and restorations, disabled for hiding and showing')]
         ?SubtreeTags $filterByTag = null,
     ): Schema\PaginatedEventListing|BadRequestResponse|NotFoundResponse|ServerErrorResponse|ConflictResponse {
-        $include ??= IncludePaths::none();
-        $unsupported = $include->unsupported(EventQuery::INCLUDE_PATHS);
-        if ($unsupported !== []) {
-            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', EventQuery::INCLUDE_PATHS)));
-        }
-        $query = EventQuery::create($after, $limit ?? Limit::default(), $sort, $include, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, $this->maxEventsRead);
+        $query = EventQuery::create($after, $limit ?? Limit::default(), $sort, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, $this->maxEventsRead);
         if ($query instanceof BadRequestResponse) {
             return $query;
         }
@@ -1268,9 +1310,61 @@ final readonly class Workspaces
             $eventTypes !== null ? $contentStreamEvents->load($contentStreamId, $eventTypes) : null,
             $workspace,
             $meta,
-            IncludedNodes::for($query->include(), $workspace, $this->contentSubgraphs, $this->contentRepositoryRegistry),
-            new EventDiffer($workspace, $this->eventDiffLookback),
         );
+    }
+
+    #[Operation(
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/events/{sequenceNumber}/diff',
+        method: 'GET',
+        summary: 'Get what an event of a workspace changed',
+        description: 'What an event listWorkspaceEvents lists changed about its node (the payload\'s nodeAggregateId) compared to just before it: properties, references, node type, name, parent and tags before and after. The value before is the one the latest earlier event of the content stream set (looking back 1000 events at most, Neos.Api.workspaceEvents.diffLookback), else the base workspace\'s current one; where neither has it (no base workspace, as for live, or a node created before the events looked back at) it is unknown and complete is false. An event about no node, or one that changes none of these, has an empty diff. The workspace must be one the account may read (else a 404, as an unknown one), the event one of its current content stream (one of an earlier content stream is gone with it: the workspace was published, discarded or rebased since) about a node the account may read, else it is a 404 as well.',
+        operationId: 'getWorkspaceEventDiff',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::WORKSPACES_READ],
+        ],
+    )]
+    public function getEventDiff(
+        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Schema\WorkspaceName $workspaceName,
+        Schema\SequenceNumber $sequenceNumber,
+    ): Schema\EventDiff|NotFoundResponse|ServerErrorResponse {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
+        }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
+        $contentStream = $this->contentRepositoryRegistry->buildService($contentRepository->id, new ContentStreamEventsFactory())->load($found->currentContentStreamId);
+        $event = null;
+        foreach ($contentStream->withMinimumSequenceNumber($sequenceNumber->toSequenceNumber())->limit(1) as $envelope) {
+            $event = $envelope->sequenceNumber->equals($sequenceNumber->toSequenceNumber()) ? $envelope : null;
+        }
+        if ($event === null) {
+            return NotFoundResponse::because(sprintf('There is no event %d in the current content stream of the workspace %s', $sequenceNumber->value, $workspaceName->value));
+        }
+        $payload = json_decode($event->event->data->value, true);
+        $eventNodeAggregateId = is_array($payload) && is_string($payload['nodeAggregateId'] ?? null) ? SharedModel\Node\NodeAggregateId::fromString($payload['nodeAggregateId']) : null;
+        if ($eventNodeAggregateId !== null && !$workspace->mayReadNodeAggregate($eventNodeAggregateId)) {
+            return NotFoundResponse::because(sprintf('There is no event %d in the current content stream of the workspace %s', $sequenceNumber->value, $workspaceName->value));
+        }
+        return new EventDiffer($workspace, $this->eventDiffLookback)->diffEvent($contentStream, $event);
     }
 
     /**

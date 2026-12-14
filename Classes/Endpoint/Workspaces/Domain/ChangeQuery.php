@@ -11,7 +11,6 @@ use Neos\Api\Endpoint\Workspaces\Parameter\ChangeTypes;
 use Neos\Api\Endpoint\Workspaces\Schema\Change;
 use Neos\Api\Endpoint\Workspaces\Schema\ChangeList;
 use Neos\Api\Endpoint\Workspaces\Schema\PaginatedChangeListing;
-use Neos\Api\Shared\Parameter\IncludePaths;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Offset;
 use Neos\Api\Shared\Response\BadRequestResponse;
@@ -23,51 +22,36 @@ use Neos\Neos\PendingChangesProjection;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
- * The query of listWorkspaceChanges: filters, include, offset and limit applied to the pending changes
+ * The query of listWorkspaceChanges: filters, offset and limit applied to the pending changes
  *
  * The projection reads all changes at once, has no order and can't check permissions or filter, so all of that is done
  * here in PHP: the changes of nodes the account may not read are left out, the others located (ChangeLocator, cached,
  * most changes share a few documents), filtered, sorted by document, node and dimension space point, so the changes
- * of one document are together, and paged. The diff and the included nodes are read for the page only. Only
- * Schema\Change and ChangeDiffer read the projection's changes
+ * of one document are together, and paged. Only Schema\Change and ChangeDiffer read the projection's changes
  */
 final readonly class ChangeQuery
 {
-    /**
-     * What listWorkspaceChanges can include
-     */
-    public const array INCLUDE_PATHS = ['diff', ...IncludedNodes::PATHS];
-
     private function __construct(
         private ?NodeAggregateId $document,
         private ?NodeAggregateId $site,
         private ?ChangeTypes $changeTypes,
         private ?NodeType\NodeTypeCriteria $nodeTypes,
-        private IncludePaths $include,
         private Offset $offset,
         private Limit $limit,
     ) {
     }
 
     /**
-     * The query, a 400 for an include it can't include or invalid node types
+     * The query, a 400 for invalid node types
      */
-    public static function create(?NodeAggregateId $filterByDocument, ?NodeAggregateId $filterBySite, ?ChangeTypes $filterByChangeType, ?NodeTypeCriteria $filterByNodeType, IncludePaths $include, Offset $offset, Limit $limit): self|BadRequestResponse
+    public static function create(?NodeAggregateId $filterByDocument, ?NodeAggregateId $filterBySite, ?ChangeTypes $filterByChangeType, ?NodeTypeCriteria $filterByNodeType, Offset $offset, Limit $limit): self|BadRequestResponse
     {
         try {
             $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
         } catch (\InvalidArgumentException $exception) {
             return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
         }
-        return new self($filterByDocument, $filterBySite, $filterByChangeType, $nodeTypes, $include, $offset, $limit);
-    }
-
-    /**
-     * What to include of the nodes, see IncludedNodes
-     */
-    public function include(): IncludePaths
-    {
-        return $this->include;
+        return new self($filterByDocument, $filterBySite, $filterByChangeType, $nodeTypes, $offset, $limit);
     }
 
     /**
@@ -75,7 +59,7 @@ final readonly class ChangeQuery
      *
      * @param iterable<PendingChangesProjection\Change> $pendingChanges the workspace's
      */
-    public function page(ServerRequestInterface $request, iterable $pendingChanges, ReadableWorkspace $workspace, ChangeDiffer $changeDiffer, IncludedNodes $includedNodes): PaginatedChangeListing|BadRequestResponse
+    public function page(ServerRequestInterface $request, iterable $pendingChanges, ReadableWorkspace $workspace): PaginatedChangeListing|BadRequestResponse
     {
         $nodeTypeManager = $workspace->contentRepository->getNodeTypeManager();
         $unknownNodeTypes = $this->nodeTypes !== null ? NodeQuery::unknownNodeTypes($this->nodeTypes, $nodeTypeManager) : [];
@@ -99,21 +83,11 @@ final readonly class ChangeQuery
             ) {
                 continue;
             }
-            $changes[] = [$change, $pendingChange];
+            $changes[] = $change;
         }
-        usort($changes, static fn (array $a, array $b) => self::sortKey($a[0]) <=> self::sortKey($b[0]));
-        $withDiff = $this->include->includes('diff');
-        $page = [];
-        foreach (array_slice($changes, $this->offset->value, $this->limit->value) as [$change, $pendingChange]) {
-            $dimensionSpacePoint = $pendingChange->originDimensionSpacePoint?->toDimensionSpacePoint();
-            $page[] = $change->withIncluded(
-                $withDiff ? $changeDiffer->diff($workspace, $pendingChange) : null,
-                $includedNodes->nodeOf($pendingChange->nodeAggregateId, $dimensionSpacePoint),
-                $includedNodes->documentById($change->documentAggregateId?->toNodeAggregateId(), $dimensionSpacePoint),
-            );
-        }
+        usort($changes, static fn (Change $a, Change $b) => self::sortKey($a) <=> self::sortKey($b));
         return new PaginatedChangeListing(
-            new ChangeList(...$page),
+            new ChangeList(...array_slice($changes, $this->offset->value, $this->limit->value)),
             new ListingMeta(count($changes)),
             ListingLinks::for($request, $this->offset, $this->limit, count($changes)),
         );

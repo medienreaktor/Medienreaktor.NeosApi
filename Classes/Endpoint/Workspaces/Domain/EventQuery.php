@@ -9,13 +9,11 @@ use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
 use Neos\Api\Endpoint\Workspaces\Parameter\EventTypes;
 use Neos\Api\Endpoint\Workspaces\Parameter\SubtreeTags;
 use Neos\Api\Endpoint\Workspaces\Schema\Event;
-use Neos\Api\Endpoint\Workspaces\Schema\EventDiff;
 use Neos\Api\Endpoint\Workspaces\Schema\EventList;
 use Neos\Api\Endpoint\Workspaces\Schema\EventListingMeta;
 use Neos\Api\Endpoint\Workspaces\Schema\PaginatedEventListing;
 use Neos\Api\Endpoint\Workspaces\Schema\SequenceNumber;
 use Neos\Api\Infrastructure\Json\JsonValues;
-use Neos\Api\Shared\Parameter\IncludePaths;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Sort;
 use Neos\Api\Shared\Response\BadRequestResponse;
@@ -35,18 +33,11 @@ use Psr\Http\Message\ServerRequestInterface;
  * page starts after a sequence number. The Doctrine event store reads all events of a query at once, so they are read
  * in batches of limit + 1 until the page is full, events left out don't count. The event store filters by type
  * (filterByEventType, or the tag events for filterByTag), the other filters are applied here like the permissions,
- * in larger batches. A request reads at most maxRead events, and a page with diffs spans at most maxRead, so a
- * page may end before it is full; its links continue after the last event read, which may be past the last one listed.
- * What is included is read for the page only: the diffs by replaying the events before it (EventDiffer, from all the
- * content stream's events, not only the filtered ones), the nodes as for the changes (IncludedNodes)
+ * in larger batches. A request reads at most maxRead events, so a page may end before it is full; its links continue
+ * after the last event read, which may be past the last one listed
  */
 final readonly class EventQuery
 {
-    /**
-     * What listWorkspaceEvents can include
-     */
-    public const array INCLUDE_PATHS = ['diff', ...IncludedNodes::PATHS];
-
     /**
      * The events with a tag in their payload, for filterByTag
      */
@@ -58,9 +49,8 @@ final readonly class EventQuery
     private const int FILTERED_BATCH_SIZE = 500;
 
     /**
-     * How many events a request reads at most, and how many a page with diffs spans at most (they are replayed for the
-     * diffs), unless the settings say otherwise (Neos.Api.workspaceEvents.maxRead): a page that gets there ends early,
-     * its links continue after the last event read
+     * How many events a request reads at most, unless the settings say otherwise (Neos.Api.workspaceEvents.maxRead): a
+     * page that gets there ends early, its links continue after the last event read
      */
     public const int DEFAULT_MAX_READ = 10000;
 
@@ -68,7 +58,6 @@ final readonly class EventQuery
         private bool $newestFirst,
         private ?SequenceNumber $after,
         private Limit $limit,
-        private IncludePaths $include,
         private ?EventTypes $eventTypes,
         private ?NodeAggregateIds $nodeAggregateIds,
         private ?NodeAggregateId $document,
@@ -78,13 +67,12 @@ final readonly class EventQuery
     }
 
     /**
-     * The query, a 400 for a sort other than by sequenceNumber or an include it can't include
+     * The query, a 400 for a sort other than by sequenceNumber
      */
     public static function create(
         ?SequenceNumber $after,
         Limit $limit,
         ?Sort $sort,
-        IncludePaths $include,
         ?EventTypes $filterByEventType = null,
         ?NodeAggregateIds $filterByNodeAggregateId = null,
         ?NodeAggregateId $filterByDocument = null,
@@ -99,7 +87,7 @@ final readonly class EventQuery
         if ($newestFirst === null) {
             return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by sequenceNumber or -sequenceNumber', $sort->value));
         }
-        return new self($newestFirst, $after, $limit, $include, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, max(1, $maxRead));
+        return new self($newestFirst, $after, $limit, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, max(1, $maxRead));
     }
 
     /**
@@ -111,14 +99,6 @@ final readonly class EventQuery
     public function eventTypes(): ?array
     {
         return $this->eventTypes?->types() ?? ($this->tags !== null ? self::TAG_EVENT_TYPES : null);
-    }
-
-    /**
-     * What to include of the nodes, see IncludedNodes
-     */
-    public function include(): IncludePaths
-    {
-        return $this->include;
     }
 
     /**
@@ -139,14 +119,13 @@ final readonly class EventQuery
      * @param EventStreamInterface $contentStream the content stream's events, oldest first
      * @param EventStreamInterface|null $selected the ones of eventTypes() if not null, oldest first, else all of them
      */
-    public function page(ServerRequestInterface $request, EventStreamInterface $contentStream, ?EventStreamInterface $selected, ReadableWorkspace $workspace, EventListingMeta $meta, IncludedNodes $includedNodes, EventDiffer $eventDiffer): PaginatedEventListing
+    public function page(ServerRequestInterface $request, EventStreamInterface $contentStream, ?EventStreamInterface $selected, ReadableWorkspace $workspace, EventListingMeta $meta): PaginatedEventListing
     {
         $selected ??= $contentStream;
         $stream = $this->newestFirst ? $selected->backwards() : $selected;
         $filtered = $this->nodeAggregateIds !== null || $this->document !== null || $this->tags !== null;
         $batchSize = $filtered ? max($this->limit->value + 1, self::FILTERED_BATCH_SIZE) : $this->limit->value + 1;
         $locator = $this->document !== null ? new ChangeLocator($workspace) : null;
-        $withDiff = $this->include->includes('diff');
         /** @var list<array{EventEnvelope, array<mixed>|\stdClass}> $events with the decoded payloads */
         $events = [];
         $hasMore = false;
@@ -180,17 +159,12 @@ final readonly class EventQuery
                         $hasMore = true;
                         break 2;
                     }
-                    // the diffs replay the events the page spans
-                    if ($withDiff && $events !== [] && abs($sequenceNumber - $events[0][0]->sequenceNumber->value) >= $this->maxRead) {
-                        $hasMore = true;
-                        break 2;
-                    }
                     $events[] = [$envelope, $payload];
                 }
                 $cursor = $sequenceNumber;
             }
         } while (count($batch) === $batchSize);
-        return $this->listing($request, $this->events($events, $contentStream, $workspace, $includedNodes, $eventDiffer), $meta, $hasMore, $cursor);
+        return $this->listing($request, self::events($events, $workspace), $meta, $hasMore, $cursor);
     }
 
     /**
@@ -245,51 +219,17 @@ final readonly class EventQuery
     }
 
     /**
-     * The events of the page with their redacted payloads and what is included
+     * The events of the page with their redacted payloads
      *
      * @param list<array{EventEnvelope, array<mixed>|\stdClass}> $events
      * @return list<Event>
      */
-    private function events(array $events, EventStreamInterface $contentStream, ReadableWorkspace $workspace, IncludedNodes $includedNodes, EventDiffer $eventDiffer): array
+    private static function events(array $events, ReadableWorkspace $workspace): array
     {
-        $withDiff = $this->include->includes('diff');
-        $diffs = $withDiff && $events !== [] ? self::diffs($events, $contentStream, $eventDiffer) : [];
-        return array_map(static function (array $item) use ($workspace, $includedNodes, $withDiff, $diffs): Event {
-            [$envelope, $payload] = $item;
-            $event = Event::from($envelope, is_array($payload) ? self::redacted($payload, $workspace) : $payload);
-            $nodeAggregateId = is_array($payload) && is_string($payload['nodeAggregateId'] ?? null) ? SharedModel\Node\NodeAggregateId::fromString($payload['nodeAggregateId']) : null;
-            $dimensionSpacePoint = is_array($payload) ? self::dimensionSpacePointOf($payload) : null;
-            return $event->withIncluded(
-                $withDiff ? $diffs[$envelope->sequenceNumber->value] ?? EventDiff::none() : null,
-                $nodeAggregateId !== null ? $includedNodes->nodeOf($nodeAggregateId, $dimensionSpacePoint) : null,
-                $nodeAggregateId !== null ? $includedNodes->documentOf($nodeAggregateId, $dimensionSpacePoint) : null,
-            );
-        }, $events);
-    }
-
-    /**
-     * The diffs of the events, by sequence number: the content stream replayed from the differ's lookback events before
-     * the first of them to the last
-     *
-     * @param non-empty-list<array{EventEnvelope, mixed}> $events
-     * @return array<int, EventDiff>
-     */
-    private static function diffs(array $events, EventStreamInterface $contentStream, EventDiffer $eventDiffer): array
-    {
-        $sequenceNumbers = array_map(static fn (array $item): int => $item[0]->sequenceNumber->value, $events);
-        $first = min($sequenceNumbers);
-        $before = $first > 1 && $eventDiffer->lookback > 0
-            ? array_reverse(iterator_to_array($contentStream->backwards()->withMaximumSequenceNumber(SequenceNumber::fromInteger($first - 1)->toSequenceNumber())->limit($eventDiffer->lookback), false))
-            : [];
-        $diffed = $contentStream
-            ->withMinimumSequenceNumber(SequenceNumber::fromInteger($first)->toSequenceNumber())
-            ->withMaximumSequenceNumber(SequenceNumber::fromInteger(max($sequenceNumbers))->toSequenceNumber());
-        // read as they are replayed, at most maxRead, see page()
-        $replayed = (static function () use ($before, $diffed): \Generator {
-            yield from $before;
-            yield from $diffed;
-        })();
-        return $eventDiffer->diff($replayed, array_fill_keys($sequenceNumbers, true));
+        return array_map(
+            static fn (array $item): Event => Event::from($item[0], is_array($item[1]) ? self::redacted($item[1], $workspace) : $item[1]),
+            $events,
+        );
     }
 
     /**

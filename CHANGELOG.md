@@ -47,9 +47,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `updateNodeReferences` returns the plain node. `listNodeVariants` takes no `include`.
 - **Breaking: `listNodes` without `filterByNodeAggregateId` lists the whole workspace**, below
   the root node `Neos.Neos:Sites`, no longer below the default site's node.
-- **Breaking: `include=node.ancestors` and `document.ancestors` are gone from
-  `listWorkspaceChanges` and `listWorkspaceEvents`.** `listNodeAncestors` (with
-  `includeRemoved=true` for deleted nodes) lists them.
+- **Breaking: `include` is gone from `listWorkspaceChanges` and `listWorkspaceEvents`.** What a
+  change does is `GET …/workspaces/{workspaceName}/changes/{nodeAggregateId}/diff` with the
+  change's `originDimensionSpacePoint` (omitted for a change to the whole aggregate,
+  `getWorkspaceChangeDiff`), what an event changed `GET
+  …/workspaces/{workspaceName}/events/{sequenceNumber}/diff` (`getWorkspaceEventDiff`). `Change`
+  and `Event` have no `diff`, `node` or `document` any more: `getNode` with
+  `includeRemoved=true` reads the node and the document, `listNodeAncestors` their ancestors. A
+  page of events no longer ends early for its diffs (`workspaceEvents.maxRead` limits the
+  events read only).
 - **Breaking: node listings are `NodeListingResponse` and `NodeVariantListingResponse`**
   instead of `PaginatedNodeListing` and `NodeVariantListing`, the JSON bodies are unchanged.
 - **Node reads go through Neos' own security**, the content repository's subgraph of the

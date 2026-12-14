@@ -95,7 +95,7 @@ class WorkspacesTest extends EndpointTestCase
         $operation = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/events']['get'];
         self::assertSame('listWorkspaceEvents', $operation['operationId']);
         self::assertSame(['Workspaces'], $operation['tags']);
-        self::assertSame(['contentRepositoryId', 'workspaceName', 'after', 'limit', 'sort', 'include', 'filterByEventType', 'filterByNodeAggregateId', 'filterByDocument', 'filterByTag'], array_column($operation['parameters'], 'name'));
+        self::assertSame(['contentRepositoryId', 'workspaceName', 'after', 'limit', 'sort', 'filterByEventType', 'filterByNodeAggregateId', 'filterByDocument', 'filterByTag'], array_column($operation['parameters'], 'name'));
     }
 
     #[Test]
@@ -138,7 +138,7 @@ class WorkspacesTest extends EndpointTestCase
         $operation = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/changes']['get'];
         self::assertSame('listWorkspaceChanges', $operation['operationId']);
         self::assertSame(['Workspaces'], $operation['tags']);
-        self::assertSame(['contentRepositoryId', 'workspaceName', 'filterByDocument', 'filterBySite', 'filterByChangeType', 'filterByNodeType', 'include', 'offset', 'limit'], array_column($operation['parameters'], 'name'));
+        self::assertSame(['contentRepositoryId', 'workspaceName', 'filterByDocument', 'filterBySite', 'filterByChangeType', 'filterByNodeType', 'offset', 'limit'], array_column($operation['parameters'], 'name'));
     }
 
     #[Test]
@@ -706,15 +706,14 @@ class WorkspacesTest extends EndpointTestCase
     }
 
     #[Test]
-    public function rejectsUnknownChangeIncludes(): void
+    public function checksTheDiffParametersBeforeTheLookup(): void
     {
         $token = $this->token('nobody-machine', 'workspaces.read');
 
-        $response = $this->get('/api/cr/unknown/workspaces/live/changes?include=diff,parent', $token);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('Can\'t include parent, only: diff, node, document', self::json($response)['detail']);
-        self::assertSame(400, $this->get('/api/cr/unknown/workspaces/live/changes?include=diff.properties', $token)->getStatusCode());
-        self::assertSame(404, $this->get('/api/cr/unknown/workspaces/live/changes?include=diff', $token)->getStatusCode());
+        self::assertSame(400, $this->get('/api/cr/unknown/workspaces/live/changes/a-page/diff?originDimensionSpacePoint=' . rawurlencode('{"language":'), $token)->getStatusCode());
+        self::assertSame(404, $this->get('/api/cr/unknown/workspaces/live/changes/a-page/diff?originDimensionSpacePoint=' . rawurlencode('{}'), $token)->getStatusCode());
+        self::assertSame(404, $this->get('/api/cr/unknown/workspaces/live/changes/a-page/diff', $token)->getStatusCode());
+        self::assertSame(404, $this->get('/api/cr/unknown/workspaces/live/events/1/diff', $token)->getStatusCode());
     }
 
     #[Test]
@@ -728,9 +727,21 @@ class WorkspacesTest extends EndpointTestCase
         self::assertStringContainsString('trash', $operation['description']);
         self::assertContains('400', array_map('strval', array_keys($operation['responses'])));
         $change = $document['components']['schemas']['Change'];
-        foreach (['documentAggregateId', 'siteAggregateId', 'diff'] as $member) {
+        foreach (['documentAggregateId', 'siteAggregateId'] as $member) {
             self::assertArrayHasKey($member, $change['properties']);
         }
+        // what a change does is an operation of its own, as what an event changed
+        foreach (['diff', 'node', 'document'] as $member) {
+            self::assertArrayNotHasKey($member, $change['properties']);
+            self::assertArrayNotHasKey($member, $document['components']['schemas']['Event']['properties']);
+        }
+        $changeDiff = $document['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/changes/{nodeAggregateId}/diff']['get'];
+        self::assertSame('getWorkspaceChangeDiff', $changeDiff['operationId']);
+        self::assertSame(['contentRepositoryId', 'workspaceName', 'nodeAggregateId', 'originDimensionSpacePoint'], array_column($changeDiff['parameters'], 'name'));
+        self::assertFalse(array_column($changeDiff['parameters'], null, 'name')['originDimensionSpacePoint']['required'] ?? false);
+        $eventDiff = $document['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/events/{sequenceNumber}/diff']['get'];
+        self::assertSame('getWorkspaceEventDiff', $eventDiff['operationId']);
+        self::assertSame(['contentRepositoryId', 'workspaceName', 'sequenceNumber'], array_column($eventDiff['parameters'], 'name'));
     }
 
     #[Test]

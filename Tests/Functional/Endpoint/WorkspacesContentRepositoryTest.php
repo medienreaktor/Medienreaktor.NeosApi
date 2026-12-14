@@ -304,7 +304,7 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
         self::assertSame(['a-page', 'a-page', 'b-page', 'b-page', self::PAGE], array_column($listing['data'], 'documentAggregateId'), (string)json_encode($listing['data']));
         self::assertSame(5, $listing['meta']['total']);
         self::assertSame([self::SITE], array_values(array_unique(array_column($listing['data'], 'siteAggregateId'))));
-        self::assertNull($listing['data'][0]['diff']);
+        self::assertArrayNotHasKey('diff', $listing['data'][0]);
 
         $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByDocument=a-page&limit=1', $token));
         self::assertSame([2, 1], [$listing['meta']['total'], count($listing['data'])]);
@@ -312,31 +312,38 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
         // the projection marks created nodes as changed as well
         self::assertSame(4, self::json($this->get('/api/cr/default/workspaces/team/changes?filterByChangeType=created', $token))['meta']['total']);
         self::assertSame(5, self::json($this->get('/api/cr/default/workspaces/team/changes?filterByChangeType=changed', $token))['meta']['total']);
-        $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByDocument=' . self::PAGE . '&include=diff', $token));
+        $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByDocument=' . self::PAGE, $token));
         self::assertSame([self::PAGE], array_column($listing['data'], 'nodeAggregateId'));
-        self::assertContains(['name' => 'title', 'old' => self::PAGE, 'new' => 'Changed'], $listing['data'][0]['diff']['properties']);
+        // what the change does, by its node and origin
+        $diffPath = '/api/cr/default/workspaces/team/changes/' . self::PAGE . '/diff';
+        $response = $this->get($diffPath . '?originDimensionSpacePoint=' . rawurlencode($listing['data'][0]['originDimensionSpacePoint']), $token);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        self::assertContains(['name' => 'title', 'old' => self::PAGE, 'new' => 'Changed'], self::json($response)['properties']);
+        // no change to the whole aggregate, none of an unknown node
+        self::assertSame(404, $this->get($diffPath, $token)->getStatusCode());
+        self::assertSame(404, $this->get('/api/cr/default/workspaces/team/changes/unknown-node/diff?originDimensionSpacePoint=' . rawurlencode($listing['data'][0]['originDimensionSpacePoint']), $token)->getStatusCode());
+        self::assertSame(400, $this->get($diffPath . '?originDimensionSpacePoint=not-json', $token)->getStatusCode());
         self::assertSame(0, self::json($this->get('/api/cr/default/workspaces/team/changes?filterBySite=other-site', $token))['meta']['total']);
 
         // the pages without their content collections
-        $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByNodeType=Neos.Neos:Document&include=node,document', $token));
+        $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByNodeType=Neos.Neos:Document', $token));
         self::assertSame(['a-page', 'b-page', self::PAGE], array_column($listing['data'], 'nodeAggregateId'));
-        self::assertSame(['a-page', 'team'], [$listing['data'][0]['node']['label'], $listing['data'][0]['node']['workspaceName']]);
-        self::assertSame('Changed', $listing['data'][2]['document']['label']);
         self::assertSame(400, $this->get('/api/cr/default/workspaces/team/changes?filterByNodeType=Unknown:Type', $token)->getStatusCode());
-        self::assertSame(400, $this->get('/api/cr/default/workspaces/team/changes?include=parent', $token)->getStatusCode());
 
         // the trash: the deleted pages, their ancestors by listNodeAncestors with includeRemoved
         $this->handle(TagSubtree::create(WorkspaceName::fromString('team'), NodeAggregateId::fromString('b-page'), self::origin()->toDimensionSpacePoint(), NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, SubtreeTag::fromString('removed')));
-        $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByChangeType=deleted&filterByNodeType=Neos.Neos:Document&include=node', $token));
+        $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByChangeType=deleted&filterByNodeType=Neos.Neos:Document', $token));
         // a change per dimension space point the removal covers
         self::assertSame(['b-page'], array_values(array_unique(array_column($listing['data'], 'nodeAggregateId'))));
-        self::assertSame(['removed'], $listing['data'][0]['node']['tags']);
-        $ancestors = self::json($this->get('/api/cr/default/workspaces/team/nodes/b-page/ancestors?includeRemoved=true&dimensionSpacePoint=' . rawurlencode($listing['data'][0]['node']['dimensionSpacePoint']), $this->token('editor-machine', 'nodes.read')))['data'];
+        $point = rawurlencode($listing['data'][0]['originDimensionSpacePoint']);
+        $node = self::json($this->get('/api/cr/default/workspaces/team/nodes/b-page?includeRemoved=true&dimensionSpacePoint=' . $point, $this->token('editor-machine', 'nodes.read')));
+        self::assertSame(['removed'], $node['tags']);
+        $ancestors = self::json($this->get('/api/cr/default/workspaces/team/nodes/b-page/ancestors?includeRemoved=true&dimensionSpacePoint=' . $point, $this->token('editor-machine', 'nodes.read')))['data'];
         self::assertSame([self::SITE], array_column($ancestors, 'nodeAggregateId'));
     }
 
     #[Test]
-    public function diffsEventsAgainstTheEventsBeforeAndIncludesTheirNodes(): void
+    public function diffsEventsAgainstTheEventsBefore(): void
     {
         $this->createTeamWorkspace();
         $token = $this->token('editor-machine', 'workspaces.read');
@@ -347,29 +354,24 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
         $this->handle(SetNodeProperties::create(WorkspaceName::fromString('team'), NodeAggregateId::fromString(self::PAGE), self::origin(), PropertyValuesToWrite::fromArray(['title' => 'Changed'])));
         $this->handle(TagSubtree::create(WorkspaceName::fromString('team'), NodeAggregateId::fromString(self::PAGE), self::origin()->toDimensionSpacePoint(), NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, SubtreeTag::fromString('disabled')));
 
-        $events = self::json($this->get('/api/cr/default/workspaces/team/events?limit=100&include=diff,node,document', $token))['data'];
-        self::assertNull($events[0]['diff']['tags'] ?? null, 'the fork changes nothing');
+        $events = self::json($this->get('/api/cr/default/workspaces/team/events?limit=100', $token))['data'];
+        self::assertArrayNotHasKey('diff', $events[0]);
+        $diff = fn (array $event): array => self::json($this->get('/api/cr/default/workspaces/team/events/' . $event['sequenceNumber'] . '/diff', $token));
+        self::assertNull($diff($events[0])['tags'] ?? null, 'the fork changes nothing');
         $created = array_values(array_filter($events, static fn (array $event) => $event['type'] === 'NodeAggregateWithNodeWasCreated' && $event['payload']['nodeAggregateId'] === 'one'))[0];
-        self::assertContains(['name' => 'title', 'old' => null, 'new' => 'one'], $created['diff']['properties']);
+        self::assertContains(['name' => 'title', 'old' => null, 'new' => 'one'], $diff($created)['properties']);
+        // the value before is the one of the latest event before
         $set = array_values(array_filter($events, static fn (array $event) => $event['type'] === 'NodePropertiesWereSet'));
         self::assertSame(
             [['one', 'First'], ['First', 'Second'], [self::PAGE, 'Changed']],
-            array_map(static fn (array $event) => [$event['diff']['properties'][0]['old'], $event['diff']['properties'][0]['new']], $set),
+            array_map(static fn (array $event) => [$diff($event)['properties'][0]['old'], $diff($event)['properties'][0]['new']], $set),
         );
-        // the node and document as they are now
-        self::assertSame(['one', 'Second', 'one'], [$set[0]['node']['nodeAggregateId'], $set[0]['node']['label'], $set[0]['document']['nodeAggregateId']]);
         $tagged = end($events);
-        self::assertSame(['SubtreeWasTagged', ['added' => ['disabled'], 'removed' => []]], [$tagged['type'], $tagged['diff']['tags']]);
+        self::assertSame(['SubtreeWasTagged', ['added' => ['disabled'], 'removed' => []]], [$tagged['type'], $diff($tagged)['tags']]);
 
-        // the value before is found in the events before the page
-        $page = self::json($this->get('/api/cr/default/workspaces/team/events?limit=1&include=diff&after=' . $set[0]['sequenceNumber'], $token))['data'];
-        self::assertSame($set[1]['diff'], $page[0]['diff']);
-        self::assertNull($page[0]['node']);
-        // newest first as well
-        $page = self::json($this->get('/api/cr/default/workspaces/team/events?limit=3&include=diff&sort=-sequenceNumber', $token))['data'];
-        self::assertSame([$tagged['diff'], $set[2]['diff'], $set[1]['diff']], array_column($page, 'diff'));
-        self::assertNull(self::json($this->get('/api/cr/default/workspaces/team/events', $token))['data'][0]['diff']);
-        self::assertSame(400, $this->get('/api/cr/default/workspaces/team/events?include=parent', $token)->getStatusCode());
+        // an event of no content stream of the workspace, or of another one
+        self::assertSame(404, $this->get('/api/cr/default/workspaces/team/events/' . ($tagged['sequenceNumber'] + 1000) . '/diff', $token)->getStatusCode());
+        self::assertSame(404, $this->get('/api/cr/default/workspaces/live/events/' . $tagged['sequenceNumber'] . '/diff', $token)->getStatusCode());
     }
 
     #[Test]
@@ -432,7 +434,10 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
             $this->handle(SetNodeProperties::create(WorkspaceName::fromString('team'), NodeAggregateId::fromString(self::PAGE), self::origin(), PropertyValuesToWrite::fromArray(['title' => 'Title ' . $i])));
         }
         $this->handle(SetNodeProperties::create(WorkspaceName::fromString('team'), NodeAggregateId::fromString('one'), self::origin(), PropertyValuesToWrite::fromArray(['title' => 'Later'])));
-        $diffs = fn (string $nodeAggregateId, string $sort) => array_column(self::json($this->get('/api/cr/default/workspaces/team/events?limit=1&include=diff&filterByEventType=NodePropertiesWereSet&filterByNodeAggregateId=' . $nodeAggregateId . $sort, $token))['data'], 'diff');
+        $diffs = fn (string $nodeAggregateId, string $sort) => array_map(
+            fn (array $event): array => self::json($this->get('/api/cr/default/workspaces/team/events/' . $event['sequenceNumber'] . '/diff', $token)),
+            self::json($this->get('/api/cr/default/workspaces/team/events?limit=1&filterByEventType=NodePropertiesWereSet&filterByNodeAggregateId=' . $nodeAggregateId . $sort, $token))['data'],
+        );
 
         // one was created further back than the events looked back at, and live doesn't have it
         [$later] = $diffs('one', '');
@@ -483,16 +488,6 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
             array_column(array_values(array_filter($all, static fn (array $event) => ($event['payload']['nodeAggregateId'] ?? null) === 'one')), 'sequenceNumber'),
             array_column(array_merge(...$aboutOne), 'sequenceNumber'),
         );
-
-        // a page with diffs spans at most 40 sequence numbers, the next one replays the events before it
-        $titles = $pages('include=diff&filterByEventType=NodePropertiesWereSet&filterByNodeAggregateId=' . self::PAGE);
-        self::assertGreaterThan(1, count($titles));
-        $first = $titles[0];
-        self::assertLessThanOrEqual(40, $first[0]['sequenceNumber'] - $first[array_key_last($first)]['sequenceNumber'] + 1);
-        $diffs = array_map(static fn (array $event) => [$event['diff']['properties'][0]['old'], $event['diff']['properties'][0]['new']], array_merge(...$titles));
-        self::assertCount(45, $diffs);
-        self::assertSame(['Title 44', 'Title 45'], $diffs[0]);
-        self::assertSame(['Title 1', 'Title 2'], $diffs[43]);
     }
 
     #[Test]
@@ -521,11 +516,10 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
             $about($events('filterByNodeAggregateId=one,' . self::PAGE)),
         );
         // the document itself and its content (e.g. what the page's template created in it), not its child document
-        $inOne = $events('filterByDocument=one&include=document');
+        $inOne = $events('filterByDocument=one');
         foreach ([['NodeAggregateWithNodeWasCreated', 'one'], ['NodePropertiesWereSet', 'one'], ['SubtreeWasTagged', 'one']] as $expected) {
             self::assertContains($expected, $about($inOne));
         }
-        self::assertSame(['one'], array_values(array_unique(array_column(array_column($inOne, 'document'), 'nodeAggregateId'))));
         self::assertNotContains('sub', array_column($about($inOne), 1));
         self::assertSame([['SubtreeWasTagged', 'one']], $about($events('filterByTag=removed')));
         // who deleted the nodes and when: newest first, the tag events of removed of the nodes

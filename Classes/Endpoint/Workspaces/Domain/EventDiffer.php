@@ -25,13 +25,14 @@ use Neos\ContentRepository\Core\Projection\ContentGraph\NodeAggregate;
 use Neos\ContentRepository\Core\Projection\ContentGraph\VisibilityConstraints;
 use Neos\ContentRepository\Core\SharedModel;
 use Neos\EventStore\Model\EventEnvelope;
+use Neos\EventStore\Model\EventStream\EventStreamInterface;
 use Neos\Flow\Annotations as Flow;
 
 /**
- * Events of a content stream → what each changed about its node compared to just before it (events, not state), for
- * listWorkspaceEvents' include=diff, for one request
+ * An event of a content stream → what it changed about its node compared to just before it (events, not state), for
+ * getWorkspaceEventDiff, for one request
  *
- * The events are replayed oldest first from some events before the diffed ones ($lookback), keeping what they set of
+ * The events are replayed oldest first from some events before the diffed one ($lookback), keeping what they set of
  * each node: its properties and references per origin dimension space point, its node type, name and parent. A value
  * no event set is the base workspace's current one, read as ChangeDiffer reads it (without visibility constraints,
  * compared by the serialized values), unless the node or variant was created in the stream: it had none. A variant
@@ -101,6 +102,20 @@ final class EventDiffer
         private readonly ReadableWorkspace $workspace,
         public readonly int $lookback = self::DEFAULT_LOOKBACK,
     ) {
+    }
+
+    /**
+     * The diff of the event: the content stream replayed from the lookback events before it to the event
+     *
+     * @param EventStreamInterface $contentStream the content stream's events, oldest first
+     */
+    public function diffEvent(EventStreamInterface $contentStream, EventEnvelope $event): EventDiff
+    {
+        $sequenceNumber = $event->sequenceNumber;
+        $before = $sequenceNumber->value > 1 && $this->lookback > 0
+            ? array_reverse(iterator_to_array($contentStream->backwards()->withMaximumSequenceNumber($sequenceNumber->previous())->limit($this->lookback), false))
+            : [];
+        return $this->diff([...$before, $event], [$sequenceNumber->value => true])[$sequenceNumber->value] ?? EventDiff::none();
     }
 
     /**
