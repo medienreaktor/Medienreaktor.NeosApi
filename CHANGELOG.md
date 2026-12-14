@@ -31,9 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/api/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes…`, the `workspaceName` query
   parameter is gone (reads no longer default to `live`). The `Location` of a new node has only
   `?dimensionSpacePoint=…`.
-- **Breaking: `dimensionSpacePoint` is required.** Every node operation that reads or writes in
-  a dimension space point needs it, `{}` in a content repository without dimensions. It no
-  longer defaults to the content repository's only point or the default site's.
+- **Breaking: `dimensionSpacePoint` no longer defaults to the content repository's only point
+  or the default site's.** Omitted, it is the point without dimensions (`{}`), as for a
+  content repository without dimensions: one with dimensions answers a 400.
 - **Breaking: `include` is gone from nodes, what is related to a node has operations of its
   own.** `GET …/nodes/{nodeAggregateId}/children`, `/descendants`, `/ancestors`, `/references`
   and `/backreferences` (`listNodeChildren`, `listNodeDescendants`, `listNodeAncestors`,

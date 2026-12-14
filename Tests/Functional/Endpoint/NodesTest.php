@@ -121,8 +121,8 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
 
-        // no default dimension space point
-        self::assertSame(400, $this->post($path, $token, ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
+        // without a point, the one without dimensions: as far as the content repository lookup
+        self::assertSame(404, $this->post($path, $token, ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
         // their schemas reject them: no parent, not an id, not a point, unknown fields
         foreach ([[], ['parentNodeAggregateId' => 'Not_An_Id'], ['parentNodeAggregateId' => 'other-node', 'targetDimensionSpacePoint' => 'de'], ['parentNodeAggregateId' => 'other-node', 'nodeName' => 'x']] as $body) {
             self::assertSame(400, $this->post($path . '?dimensionSpacePoint=%7B%7D', $token, $body)->getStatusCode(), (string)json_encode($body));
@@ -247,7 +247,7 @@ class NodesTest extends ContentRepositoryTestCase
             foreach ($parameters as $name => $parameter) {
                 self::assertArrayNotHasKey('style', $parameter, $path . ' ' . $name);
             }
-            self::assertTrue($parameters['dimensionSpacePoint']['required'], $path);
+            self::assertFalse($parameters['dimensionSpacePoint']['required'] ?? false, $path);
         }
     }
 
@@ -280,13 +280,13 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
         self::assertSame(404, $this->patch(self::propertiesPath('some-node', ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{"language":"de"}']), $token, $body)->getStatusCode());
 
-        // no default dimension space point
+        // without a point, the one without dimensions: as far as the content repository lookup
         $response = $this->patch(self::propertiesPath('some-node', ['dimensionSpacePoint' => null]), $token, $body);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
 
         $parameters = array_column(self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/properties']['patch']['parameters'], null, 'name');
         self::assertSame(['path', true], [$parameters['workspaceName']['in'], $parameters['workspaceName']['required']]);
-        self::assertTrue($parameters['dimensionSpacePoint']['required']);
+        self::assertFalse($parameters['dimensionSpacePoint']['required'] ?? false);
     }
 
     #[Test]
@@ -331,8 +331,8 @@ class NodesTest extends ContentRepositoryTestCase
         // the title if there is no text
         self::assertSame(404, $this->post(self::uriPathSegmentPath('some-node', ['workspaceName' => 'user-editor']), $token, [])->getStatusCode());
 
-        // no default dimension space point
-        self::assertSame(400, $this->post(self::uriPathSegmentPath('some-node', ['dimensionSpacePoint' => null]), $token, [])->getStatusCode());
+        // without a point, the one without dimensions: as far as the content repository lookup
+        self::assertSame(404, $this->post(self::uriPathSegmentPath('some-node', ['dimensionSpacePoint' => null]), $token, [])->getStatusCode());
         // its schema rejects it
         self::assertSame(400, $this->post(self::uriPathSegmentPath('some-node', ['workspaceName' => 'user-editor']), $token, ['text' => 42])->getStatusCode());
     }
@@ -363,9 +363,9 @@ class NodesTest extends ContentRepositoryTestCase
         $all = $body + ['succeedingSiblingNodeAggregateId' => 'other-node', 'nodeAggregateId' => 'new-node'];
         self::assertSame(404, $this->post(self::listPath(['workspaceName' => 'user-editor']), $token, $all)->getStatusCode());
 
-        // no default dimension space point
+        // without a point, the one without dimensions: as far as the content repository lookup
         $response = $this->post(self::listPath(['dimensionSpacePoint' => null]), $token, $body);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
 
         $post = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes']['post'];
         self::assertSame('createNode', $post['operationId']);
@@ -424,9 +424,9 @@ class NodesTest extends ContentRepositoryTestCase
             self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
         }
 
-        // no default dimension space point
+        // without a point, the one without dimensions: as far as the content repository lookup
         $response = $this->delete(self::nodePath('some-node', ['dimensionSpacePoint' => null]), $token);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame(400, $this->delete(self::nodePath('Not_An_Id', ['workspaceName' => 'user-editor']), $token)->getStatusCode());
 
         $delete = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}']['delete'];
@@ -461,9 +461,9 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
         self::assertSame(404, $this->delete(self::tagsPath('some-node', $workspace, 'disabled'), $token)->getStatusCode());
 
-        // no default dimension space point
-        self::assertSame(400, $this->put(self::tagsPath('some-node', ['dimensionSpacePoint' => null], 'disabled'), $token, [])->getStatusCode());
-        self::assertSame(400, $this->delete(self::tagsPath('some-node', ['dimensionSpacePoint' => null], 'disabled'), $token)->getStatusCode());
+        // without a point, the one without dimensions: as far as the content repository lookup
+        self::assertSame(404, $this->put(self::tagsPath('some-node', ['dimensionSpacePoint' => null], 'disabled'), $token, [])->getStatusCode());
+        self::assertSame(404, $this->delete(self::tagsPath('some-node', ['dimensionSpacePoint' => null], 'disabled'), $token)->getStatusCode());
 
         // removed is up to deleteNode and the trash
         foreach ([$this->put(self::tagsPath('some-node', $workspace, 'removed'), $token, []), $this->delete(self::tagsPath('some-node', $workspace, 'removed'), $token)] as $response) {
@@ -530,8 +530,8 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
 
-        // no default dimension space point
-        self::assertSame(400, $this->put(self::nodeTypePath('some-node', ['dimensionSpacePoint' => null]), $token, $body)->getStatusCode());
+        // without a point, the one without dimensions: as far as the content repository lookup
+        self::assertSame(404, $this->put(self::nodeTypePath('some-node', ['dimensionSpacePoint' => null]), $token, $body)->getStatusCode());
         // their schemas reject them
         foreach ([[], ['nodeType' => ''], $body + ['strategy' => 'delete']] as $invalid) {
             self::assertSame(400, $this->put(self::nodeTypePath('some-node', ['workspaceName' => 'user-editor']), $token, $invalid)->getStatusCode(), (string)json_encode($invalid));
@@ -563,8 +563,8 @@ class NodesTest extends ContentRepositoryTestCase
             self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
         }
 
-        // no default dimension space point
-        self::assertSame(400, $this->post(self::movePath('some-node', ['dimensionSpacePoint' => null]), $token, ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
+        // without a point, the one without dimensions: as far as the content repository lookup
+        self::assertSame(404, $this->post(self::movePath('some-node', ['dimensionSpacePoint' => null]), $token, ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
 
         $response = $this->post($path, $token, ['nodeName' => 'x']);
         self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
@@ -597,8 +597,8 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
 
-        // no default dimension space point
-        self::assertSame(400, $this->patch(self::referencesPath('some-node', ['dimensionSpacePoint' => null]), $token, $body)->getStatusCode());
+        // without a point, the one without dimensions: as far as the content repository lookup
+        self::assertSame(404, $this->patch(self::referencesPath('some-node', ['dimensionSpacePoint' => null]), $token, $body)->getStatusCode());
         // the body's schema rejects anything but a map, e.g. a list
         self::assertSame(400, $this->patch(self::referencesPath('some-node', ['workspaceName' => 'user-editor']), $token, [['nodeAggregateId' => 'other-node']])->getStatusCode());
     }
@@ -626,8 +626,8 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
 
-        // no default dimension space point
-        self::assertSame(400, $this->post(self::variantsPath('some-node', ['dimensionSpacePoint' => null]), $token, ['dimensionSpacePoint' => '{"language":"de"}'])->getStatusCode());
+        // without a point, the one without dimensions: as far as the content repository lookup
+        self::assertSame(404, $this->post(self::variantsPath('some-node', ['dimensionSpacePoint' => null]), $token, ['dimensionSpacePoint' => '{"language":"de"}'])->getStatusCode());
         // their schemas reject them: no target, not a point
         foreach ([[], ['dimensionSpacePoint' => 'de'], ['dimensionSpacePoint' => '{"language":"de"}', 'copyContent' => 'yes']] as $body) {
             self::assertSame(400, $this->post($path, $token, $body)->getStatusCode(), (string)json_encode($body));
@@ -702,6 +702,11 @@ class NodesTest extends ContentRepositoryTestCase
     {
         $this->requireLiveWorkspaceAndAdministrator();
         $siteNodeId = $this->siteNodeId();
+
+        // without a point, the one without dimensions, which a content repository with dimensions doesn't have
+        $response = $this->get(self::path($siteNodeId, ['workspaceName' => 'live']), $this->token('admin-machine', 'nodes.read'));
+        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame('The content repository default has dimensions, give dimensionSpacePoint, GET /cr/default lists them and their values', self::json($response)['detail']);
 
         // the entry point for getNode
         $response = $this->get(self::path($siteNodeId, self::IN_LIVE), $this->token('admin-machine', 'nodes.read'));

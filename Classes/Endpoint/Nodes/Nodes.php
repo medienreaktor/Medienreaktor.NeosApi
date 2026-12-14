@@ -42,6 +42,7 @@ use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Api\Shared\Response\ServerErrorResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Api\Shared\Schema\ListingLinks;
+use Neos\ContentRepository\Core\DimensionSpace\DimensionSpacePoint;
 use Neos\ContentRepository\Core\DimensionSpace\OriginDimensionSpacePoint;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Command\CreateNodeAggregateWithNode;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Dto\NodeAggregateIdsByNodePaths;
@@ -131,8 +132,8 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Workspaces\Schema\WorkspaceName $workspaceName,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
@@ -181,7 +182,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -202,7 +203,10 @@ final readonly class Nodes
             return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -244,12 +248,12 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[RequestBody(description: 'The node')] NodeCreate $newNode,
-        #[Parameter(in: 'query', description: 'The dimension space point to create the node in, its origin, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to create the node in, its origin, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NodeCreatedResponse|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -262,7 +266,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -374,8 +381,8 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType of listNodes. All if omitted. Unknown node types are a 400')]
         ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), e.g. for a trash, false if omitted')]
@@ -388,7 +395,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -401,7 +408,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -440,8 +450,8 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'Only child nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only child nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
@@ -483,7 +493,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -504,7 +514,10 @@ final readonly class Nodes
             return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -542,8 +555,8 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'Only descendant nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only descendant nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
@@ -585,7 +598,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -606,7 +619,10 @@ final readonly class Nodes
             return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -644,8 +660,8 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'Only ancestor nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
@@ -672,7 +688,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -693,7 +709,10 @@ final readonly class Nodes
             return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -734,8 +753,8 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'Only the references of this name')]
         ?ReferenceName $filterByName = null,
         #[Parameter(in: 'query', description: 'Only referenced nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
@@ -779,7 +798,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -800,7 +819,10 @@ final readonly class Nodes
             return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -838,8 +860,8 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'Only the references of this name')]
         ?ReferenceName $filterByName = null,
         #[Parameter(in: 'query', description: 'Only referencing nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
@@ -883,7 +905,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -904,7 +926,10 @@ final readonly class Nodes
             return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -943,12 +968,12 @@ final readonly class Nodes
         Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'The properties to change by name')] NodePropertiesUpdate $properties,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -961,7 +986,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -1022,12 +1050,12 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'What to generate it from, {} for the label')] NodeUriPathSegmentGenerate $source,
-        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1040,7 +1068,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -1107,14 +1138,14 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'The text to generate it from, e.g. a title not saved yet. If omitted or blank, the node\'s label (usually its title)')]
         ?string $text = null,
     ): Schema\UriPathSegment|NotFoundResponse|BadRequestResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1127,7 +1158,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -1175,12 +1209,12 @@ final readonly class Nodes
         Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'The references to change by name')] NodeReferencesUpdate $references,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1193,7 +1227,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -1252,12 +1289,12 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The dimension space point to delete the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to delete the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NotFoundResponse|BadRequestResponse|ForbiddenResponse|UnprocessableContentResponse|null|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1270,7 +1307,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -1317,15 +1357,15 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         Schema\SubtreeTag $tag,
-        #[Parameter(in: 'query', description: 'The dimension space point to tag the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to tag the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|UnprocessableContentResponse|ServerErrorResponse {
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
             return UnprocessableContentResponse::because('Nodes can\'t be tagged removed, deleteNode removes them');
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1338,7 +1378,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -1381,8 +1424,8 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         Schema\SubtreeTag $tag,
-        #[Parameter(in: 'query', description: 'The dimension space point to untag the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to untag the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|UnprocessableContentResponse|ServerErrorResponse {
         // removed nodes aren't found, restoring them is up to restore()
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
@@ -1390,7 +1433,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1403,7 +1446,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -1499,12 +1545,12 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'The new node type')] NodeTypeChange $change,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, the change is to all of them, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, the change is to all of them, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1517,7 +1563,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -1573,15 +1622,15 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'Where to move the node')] NodeMove $target,
-        #[Parameter(in: 'query', description: 'The dimension space point to move the node in, the others as its moveNodeStrategy says, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to move the node in, the others as its moveNodeStrategy says, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         if ($target->parentNodeAggregateId === null && $target->succeedingSiblingNodeAggregateId === null) {
             return BadRequestResponse::because('Give parentNodeAggregateId or succeedingSiblingNodeAggregateId, or both');
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1594,7 +1643,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -1712,12 +1764,12 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'Where to create the variant')] NodeVariantCreate $variant,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NodeCreatedResponse|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1730,7 +1782,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
@@ -1788,12 +1843,12 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'Where to put the copy')] NodeCopy $target,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
-        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
+        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NodeCreatedResponse|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1806,7 +1861,10 @@ final readonly class Nodes
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
         if (!$points->contains($point)) {
-            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+            return BadRequestResponse::because($point->coordinates === []
+                // omitted: the point without dimensions
+                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
+                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
