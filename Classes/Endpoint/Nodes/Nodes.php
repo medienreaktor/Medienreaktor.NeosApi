@@ -179,8 +179,8 @@ final readonly class Nodes
         $limit ??= $filterByNodeAggregateId !== null ? Limit::fromInteger(count($filterByNodeAggregateId->toNodeAggregateIds())) : Limit::default();
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
-        if ($unsupported !== null) {
-            return $unsupported;
+        if ($unsupported !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', self::INCLUDE_PATHS)));
         }
         $query = NodeQuery::create($filterByHierarchy, $filterByReference, $filterByNodeType, $filterByNodeAggregateId, $filterByProperty, $search, $sort, $offset, $limit);
         if ($query instanceof BadRequestResponse) {
@@ -340,8 +340,8 @@ final readonly class Nodes
     ): Schema\Node|NotFoundResponse|BadRequestResponse {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
-        if ($unsupported !== null) {
-            return $unsupported;
+        if ($unsupported !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', self::INCLUDE_PATHS)));
         }
         $hasChildrenOf = self::hasChildrenOf($hasChildrenOfNodeType);
         if ($hasChildrenOf instanceof BadRequestResponse) {
@@ -835,8 +835,8 @@ final readonly class Nodes
     ): Schema\NodeVariantListing|NotFoundResponse|BadRequestResponse {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::VARIANT_INCLUDE_PATHS);
-        if ($unsupported !== null) {
-            return $unsupported;
+        if ($unsupported !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', self::VARIANT_INCLUDE_PATHS)));
         }
         $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName ?? Workspaces\Schema\WorkspaceName::fromString(SharedModel\Workspace\WorkspaceName::WORKSPACE_NAME_LIVE), $caller);
         if (!$workspace instanceof ReadableWorkspace) {

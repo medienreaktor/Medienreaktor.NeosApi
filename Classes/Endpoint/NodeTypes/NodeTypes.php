@@ -62,8 +62,8 @@ final readonly class NodeTypes
     ): NodeTypeListingResponse|NotFoundResponse|BadRequestResponse {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
-        if ($unsupported !== null) {
-            return $unsupported;
+        if ($unsupported !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', self::INCLUDE_PATHS)));
         }
         $nodeTypeManager = $this->contentRepositoryFinder->find($contentRepositoryId->toContentRepositoryId())?->getNodeTypeManager();
         if ($nodeTypeManager === null) {

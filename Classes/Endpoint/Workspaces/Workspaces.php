@@ -963,7 +963,12 @@ final readonly class Workspaces
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
     ): Schema\PaginatedChangeListing|BadRequestResponse|NotFoundResponse {
-        $query = ChangeQuery::create($filterByDocument, $filterBySite, $filterByChangeType, $filterByNodeType, $include ?? IncludePaths::none(), $offset ?? Offset::none(), $limit ?? Limit::default());
+        $include ??= IncludePaths::none();
+        $unsupported = $include->unsupported(ChangeQuery::INCLUDE_PATHS);
+        if ($unsupported !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', ChangeQuery::INCLUDE_PATHS)));
+        }
+        $query = ChangeQuery::create($filterByDocument, $filterBySite, $filterByChangeType, $filterByNodeType, $include, $offset ?? Offset::none(), $limit ?? Limit::default());
         if ($query instanceof BadRequestResponse) {
             return $query;
         }
@@ -1012,7 +1017,12 @@ final readonly class Workspaces
         #[Parameter(in: 'query', description: 'Only the SubtreeWasTagged and SubtreeWasUntagged events of these tags, comma-separated, e.g. removed for deletions and restorations, disabled for hiding and showing')]
         ?SubtreeTags $filterByTag = null,
     ): Schema\PaginatedEventListing|BadRequestResponse|NotFoundResponse|ConflictResponse {
-        $query = EventQuery::create($after, $limit ?? Limit::default(), $sort, $include ?? IncludePaths::none(), $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, $this->maxEventsRead);
+        $include ??= IncludePaths::none();
+        $unsupported = $include->unsupported(EventQuery::INCLUDE_PATHS);
+        if ($unsupported !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', EventQuery::INCLUDE_PATHS)));
+        }
+        $query = EventQuery::create($after, $limit ?? Limit::default(), $sort, $include, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, $this->maxEventsRead);
         if ($query instanceof BadRequestResponse) {
             return $query;
         }

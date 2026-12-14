@@ -36,7 +36,7 @@ final readonly class ChangeQuery
     /**
      * What listWorkspaceChanges can include
      */
-    private const array INCLUDE_PATHS = ['diff', ...IncludedNodes::PATHS];
+    public const array INCLUDE_PATHS = ['diff', ...IncludedNodes::PATHS];
 
     private function __construct(
         private ?NodeAggregateId $document,
@@ -54,10 +54,6 @@ final readonly class ChangeQuery
      */
     public static function create(?NodeAggregateId $filterByDocument, ?NodeAggregateId $filterBySite, ?ChangeTypes $filterByChangeType, ?NodeTypeCriteria $filterByNodeType, IncludePaths $include, Offset $offset, Limit $limit): self|BadRequestResponse
     {
-        $unsupported = $include->unsupported(self::INCLUDE_PATHS);
-        if ($unsupported !== null) {
-            return $unsupported;
-        }
         try {
             $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
         } catch (\InvalidArgumentException $exception) {

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Neos\Api\Shared\Parameter;
 
-use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
@@ -51,14 +50,14 @@ final readonly class IncludePaths implements ProvidesSchema
     }
 
     /**
-     * The 400 for the paths the resource can't include, null if it can include them all
+     * The paths the resource can't include, none if it can include them all
      *
      * @param list<string> $supported
+     * @return list<string>
      */
-    public function unsupported(array $supported): ?BadRequestResponse
+    public function unsupported(array $supported): array
     {
-        $unknown = array_diff($this->paths(), $supported);
-        return $unknown !== [] ? BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unknown), implode(', ', $supported))) : null;
+        return array_values(array_diff($this->paths(), $supported));
     }
 
     public static function schema(): Schema

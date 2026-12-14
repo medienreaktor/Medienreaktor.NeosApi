@@ -45,7 +45,7 @@ final readonly class EventQuery
     /**
      * What listWorkspaceEvents can include
      */
-    private const array INCLUDE_PATHS = ['diff', ...IncludedNodes::PATHS];
+    public const array INCLUDE_PATHS = ['diff', ...IncludedNodes::PATHS];
 
     /**
      * The events with a tag in their payload, for filterByTag
@@ -91,10 +91,6 @@ final readonly class EventQuery
         ?SubtreeTags $filterByTag = null,
         int $maxRead = self::DEFAULT_MAX_READ,
     ): self|BadRequestResponse {
-        $unsupported = $include->unsupported(self::INCLUDE_PATHS);
-        if ($unsupported !== null) {
-            return $unsupported;
-        }
         $newestFirst = match ($sort?->value) {
             null, 'sequenceNumber' => false,
             '-sequenceNumber' => true,
