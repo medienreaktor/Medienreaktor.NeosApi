@@ -6,6 +6,9 @@ namespace Neos\Api\Endpoint\AssetCollections\Response;
 
 use Neos\Api\Endpoint\AssetCollections\Schema\AssetCollection;
 use Neos\Api\Shared\Response\CreatedTrait;
+use Neos\Flow\Persistence\PersistenceManagerInterface;
+use Neos\Media\Domain\Model;
+use Neos\Media\Domain\Repository\AssetRepository;
 use Neos\OpenApi\Binding\TypeReference;
 use Neos\OpenApi\Response\ApiResponseWithHeaders;
 
@@ -16,9 +19,14 @@ final readonly class AssetCollectionCreatedResponse implements ApiResponseWithHe
 {
     use CreatedTrait;
 
-    public function __construct(
+    private function __construct(
         private AssetCollection $assetCollection,
     ) {
+    }
+
+    public static function from(Model\AssetCollection $assetCollection, PersistenceManagerInterface $persistenceManager, AssetRepository $assetRepository): self
+    {
+        return new self(AssetCollection::from($assetCollection, $persistenceManager, $assetRepository));
     }
 
     public static function description(): string

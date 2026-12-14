@@ -9,6 +9,7 @@ use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Media\Domain\Model;
+use Neos\Media\Domain\Repository\AssetRepository;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
 /**
@@ -17,7 +18,7 @@ use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 final readonly class AssetCollection implements ProvidesSchema
 {
     /**
-     * @param int $assetCount how many assets are in the collection, of the ones the account may see
+     * @param int $assetCount how many assets are in the collection, counted as Neos does (AssetRepository::countByAssetCollection())
      * @param AssetTagReferenceList $tags the tags of the collection, sorted by label, read-only in the API
      */
     public function __construct(
@@ -28,12 +29,12 @@ final readonly class AssetCollection implements ProvidesSchema
     ) {
     }
 
-    public static function from(Model\AssetCollection $assetCollection, PersistenceManagerInterface $persistenceManager, int $assetCount): self
+    public static function from(Model\AssetCollection $assetCollection, PersistenceManagerInterface $persistenceManager, AssetRepository $assetRepository): self
     {
         return new self(
             AssetCollectionId::fromString($persistenceManager->getIdentifierByObject($assetCollection)),
             AssetCollectionTitle::fromString($assetCollection->getTitle()),
-            $assetCount,
+            $assetRepository->countByAssetCollection($assetCollection),
             AssetTagReferenceList::from($assetCollection->getTags(), $persistenceManager),
         );
     }
