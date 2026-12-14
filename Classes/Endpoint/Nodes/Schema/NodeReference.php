@@ -29,13 +29,10 @@ final readonly class NodeReference implements ProvidesSchema
     ) {
     }
 
-    /**
-     * @param ContentGraph\Filter\NodeType\NodeTypeCriteria|null $hasChildrenOf see Node::from()
-     */
-    public static function from(ContentGraph\Reference $reference, ?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf = null): self
+    public static function from(ContentGraph\Reference $reference): self
     {
         $properties = $reference->properties !== null ? Node::serializedProperties($reference->properties) : [];
-        return new self($reference->name->value, $properties === [] ? new \stdClass() : $properties, Node::from($reference->node, $hasChildrenOf));
+        return new self($reference->name->value, $properties === [] ? new \stdClass() : $properties, Node::from($reference->node));
     }
 
     public static function schema(): Schema

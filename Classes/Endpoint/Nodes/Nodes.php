@@ -122,7 +122,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes',
         method: 'GET',
         summary: 'List nodes',
-        description: 'A page of the nodes in the workspace and dimension space point: all of them, below the root node Neos.Neos:Sites (the sites\' nodes included), by level, then position unless sorted. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Hidden nodes are visible as in getNode. With filterByNodeAggregateId the nodes with these ids instead, in their order, all on one page unless limit is given, e.g. to read the labels of several nodes in one request: ids of nodes the workspace and dimension space point don\'t have, or the account may not read, are left out (no 404), filterByNodeType applies, filterByProperty, search and sort can\'t be combined with it. The nodes below a node, its references and back references are listed by their own operations (listNodeChildren, listNodeDescendants, listNodeReferences, listNodeBackReferences).',
+        description: 'A page of the nodes in the workspace and dimension space point: all of them, below the root node Neos.Neos:Sites (the sites\' nodes included), by level, then position unless sorted. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. includeRemoved works as in getNode, for each node. Hidden nodes are visible as in getNode. With filterByNodeAggregateId the nodes with these ids instead, in their order, all on one page unless limit is given, e.g. to read the labels of several nodes in one request: ids of nodes the workspace and dimension space point don\'t have, or the account may not read, are left out (no 404), filterByNodeType applies, filterByProperty, search and sort can\'t be combined with it. The nodes below a node, its references and back references are listed by their own operations (listNodeChildren, listNodeDescendants, listNodeReferences, listNodeBackReferences).',
         operationId: 'listNodes',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -148,8 +148,6 @@ final readonly class Nodes
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted (with filterByNodeAggregateId as many as it has), 100 at most')]
         ?Limit $limit = null,
-        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
-        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
@@ -175,11 +173,6 @@ final readonly class Nodes
             // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
             return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
         }
-        try {
-            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
-        }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -197,10 +190,6 @@ final readonly class Nodes
         $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
             return BadRequestResponse::because($point->coordinates === []
@@ -222,7 +211,7 @@ final readonly class Nodes
         $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
         if ($filterByNodeAggregateId !== null) {
             [$nodes, $total] = $query->findByNodeAggregateIds($filterByNodeAggregateId, $subgraph, $nodeTypeManager);
-            return NodeListingResponse::from($nodes, $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+            return NodeListingResponse::from($nodes, $total, ListingLinks::for($request, $offset, $limit, $total));
         }
         // the whole workspace: all nodes below the root of the sites
         $sitesNode = $subgraph->findRootNodeByType(NodeTypeNameFactory::forSites());
@@ -231,7 +220,7 @@ final readonly class Nodes
         }
         $filter = $query->descendantNodesFilter();
         $total = $subgraph->countDescendantNodes($sitesNode->aggregateId, ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter));
-        return NodeListingResponse::from($subgraph->findDescendantNodes($sitesNode->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+        return NodeListingResponse::from($subgraph->findDescendantNodes($sitesNode->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
@@ -371,7 +360,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}',
         method: 'GET',
         summary: 'Get a node',
-        description: 'A node in the workspace and dimension space point with its properties and whether it has child nodes (of the node types of hasChildrenOfNodeType), e.g. for a tree. What is related to it has operations of its own: listNodeChildren, listNodeDescendants, listNodeAncestors, listNodeReferences, listNodeBackReferences, listNodeVariants. Hidden nodes are visible to accounts that may see them in every workspace, live included, as in the Neos backend; isHidden tells them apart. Deleted nodes (soft removed, tagged removed, until the deletion is published and the grace period is over) are only found with includeRemoved, e.g. for a trash; their tags or inheritedTags contain removed. The account\'s node privileges apply as always.',
+        description: 'A node in the workspace and dimension space point with its properties. What is related to it has operations of its own: listNodeChildren, listNodeDescendants, listNodeAncestors, listNodeReferences, listNodeBackReferences, listNodeVariants. Hidden nodes are visible to accounts that may see them in every workspace, live included, as in the Neos backend; isHidden tells them apart. Deleted nodes (soft removed, tagged removed, until the deletion is published and the grace period is over) are only found with includeRemoved, e.g. for a trash; their tags or inheritedTags contain removed. The account\'s node privileges apply as always.',
         operationId: 'getNode',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -383,16 +372,9 @@ final readonly class Nodes
         Schema\NodeAggregateId $nodeAggregateId,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
-        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType of listNodes. All if omitted. Unknown node types are a 400')]
-        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), e.g. for a trash, false if omitted')]
         bool $includeRemoved = false,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        try {
-            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
-        }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -428,18 +410,14 @@ final readonly class Nodes
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
         }
-        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $contentRepository->getNodeTypeManager()) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
-        }
-        return Schema\Node::from($node, $hasChildrenOf);
+        return Schema\Node::from($node);
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/children',
         method: 'GET',
         summary: 'List the child nodes of a node',
-        description: 'A page of the direct child nodes of the node in the workspace and dimension space point, in their order unless sorted, e.g. for a tree. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Hidden nodes are visible as in getNode.',
+        description: 'A page of the direct child nodes of the node in the workspace and dimension space point, in their order unless sorted, e.g. for a tree. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. includeRemoved works as in getNode, for each node. Hidden nodes are visible as in getNode.',
         operationId: 'listNodeChildren',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -464,8 +442,6 @@ final readonly class Nodes
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
-        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
-        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
@@ -486,11 +462,6 @@ final readonly class Nodes
             // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
             return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
         }
-        try {
-            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
-        }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -508,10 +479,6 @@ final readonly class Nodes
         $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
             return BadRequestResponse::because($point->coordinates === []
@@ -537,14 +504,14 @@ final readonly class Nodes
         $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
         $filter = $query->childNodesFilter();
         $total = $subgraph->countChildNodes($node->aggregateId, ContentGraph\Filter\CountChildNodesFilter::fromFindChildNodesFilter($filter));
-        return NodeListingResponse::from($subgraph->findChildNodes($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+        return NodeListingResponse::from($subgraph->findChildNodes($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/descendants',
         method: 'GET',
         summary: 'List the descendant nodes of a node',
-        description: 'A page of all nodes below the node in the workspace and dimension space point, by level, then position (the second child of one node after the first child of another) unless sorted, then by level and position. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Hidden nodes are visible as in getNode.',
+        description: 'A page of all nodes below the node in the workspace and dimension space point, by level, then position (the second child of one node after the first child of another) unless sorted, then by level and position. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. includeRemoved works as in getNode, for each node. Hidden nodes are visible as in getNode.',
         operationId: 'listNodeDescendants',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -569,8 +536,6 @@ final readonly class Nodes
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
-        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
-        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
@@ -591,11 +556,6 @@ final readonly class Nodes
             // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
             return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
         }
-        try {
-            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
-        }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -613,10 +573,6 @@ final readonly class Nodes
         $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
             return BadRequestResponse::because($point->coordinates === []
@@ -642,14 +598,14 @@ final readonly class Nodes
         $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
         $filter = $query->descendantNodesFilter();
         $total = $subgraph->countDescendantNodes($node->aggregateId, ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter));
-        return NodeListingResponse::from($subgraph->findDescendantNodes($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+        return NodeListingResponse::from($subgraph->findDescendantNodes($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/ancestors',
         method: 'GET',
         summary: 'List the ancestor nodes of a node',
-        description: 'A page of the nodes above the node in the workspace and dimension space point up to its site node, nearest first (the parent first, the content repository\'s root left out), e.g. for a breadcrumb: the labels of the documents among them, reversed. filterByNodeType narrows them down, offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node.',
+        description: 'A page of the nodes above the node in the workspace and dimension space point up to its site node, nearest first (the parent first, the content repository\'s root left out), e.g. for a breadcrumb: the labels of the documents among them, reversed. filterByNodeType narrows them down, offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. includeRemoved works as in getNode, for each node.',
         operationId: 'listNodeAncestors',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -668,8 +624,6 @@ final readonly class Nodes
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
-        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
-        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
@@ -680,11 +634,6 @@ final readonly class Nodes
         } catch (\InvalidArgumentException $exception) {
             // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
             return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
-        }
-        try {
-            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
@@ -703,10 +652,6 @@ final readonly class Nodes
         $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
             return BadRequestResponse::because($point->coordinates === []
@@ -735,14 +680,14 @@ final readonly class Nodes
             static fn (ContentGraph\Node $ancestor) => !$ancestor->classification->isRoot(),
         ));
         $total = count($ancestors);
-        return NodeListingResponse::from($query->page($ancestors), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+        return NodeListingResponse::from($query->page($ancestors), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/references',
         method: 'GET',
         summary: 'List the references of a node',
-        description: 'A page of the references of the node in the workspace and dimension space point: each referenced node with the name and the properties of its reference, by name, then in their order unless sorted. filterByName lists the ones of that name only. filterByNodeType, filterByProperty and search narrow down the nodes, sort sorts by them: properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Only the nodes the account may read are listed.',
+        description: 'A page of the references of the node in the workspace and dimension space point: each referenced node with the name and the properties of its reference, by name, then in their order unless sorted. filterByName lists the ones of that name only. filterByNodeType, filterByProperty and search narrow down the nodes, sort sorts by them: properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. includeRemoved works as in getNode, for each node. Only the nodes the account may read are listed.',
         operationId: 'listNodeReferences',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -769,8 +714,6 @@ final readonly class Nodes
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
-        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
-        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeReferenceListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
@@ -791,11 +734,6 @@ final readonly class Nodes
             // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
             return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
         }
-        try {
-            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
-        }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -813,10 +751,6 @@ final readonly class Nodes
         $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
             return BadRequestResponse::because($point->coordinates === []
@@ -842,14 +776,14 @@ final readonly class Nodes
         $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
         $filter = $query->referencesFilter($filterByName);
         $total = $subgraph->countReferences($node->aggregateId, ContentGraph\Filter\CountReferencesFilter::fromFindReferencesFilter($filter));
-        return NodeReferenceListingResponse::from($subgraph->findReferences($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+        return NodeReferenceListingResponse::from($subgraph->findReferences($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/backreferences',
         method: 'GET',
         summary: 'List the back references of a node',
-        description: 'A page of the back references of the node in the workspace and dimension space point: the nodes that reference it, a node once per reference, each with the name and the properties of the reference, by name unless sorted. filterByName lists the ones of that name only. filterByNodeType, filterByProperty and search narrow down the nodes, sort sorts by them: properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Only the nodes the account may read are listed.',
+        description: 'A page of the back references of the node in the workspace and dimension space point: the nodes that reference it, a node once per reference, each with the name and the properties of the reference, by name unless sorted. filterByName lists the ones of that name only. filterByNodeType, filterByProperty and search narrow down the nodes, sort sorts by them: properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. includeRemoved works as in getNode, for each node. Only the nodes the account may read are listed.',
         operationId: 'listNodeBackReferences',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -876,8 +810,6 @@ final readonly class Nodes
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
-        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
-        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeReferenceListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
@@ -898,11 +830,6 @@ final readonly class Nodes
             // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
             return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
         }
-        try {
-            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
-        }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -920,10 +847,6 @@ final readonly class Nodes
         $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
             return BadRequestResponse::because($point->coordinates === []
@@ -949,7 +872,7 @@ final readonly class Nodes
         $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
         $filter = $query->backReferencesFilter($filterByName);
         $total = $subgraph->countBackReferences($node->aggregateId, ContentGraph\Filter\CountBackReferencesFilter::fromFindBackReferencesFilter($filter));
-        return NodeReferenceListingResponse::from($subgraph->findBackReferences($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+        return NodeReferenceListingResponse::from($subgraph->findBackReferences($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(

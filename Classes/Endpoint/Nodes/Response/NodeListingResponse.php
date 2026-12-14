@@ -31,11 +31,10 @@ final readonly class NodeListingResponse implements ApiResponse, ProvidesSchema
     /**
      * @param iterable<ContentGraph\Node> $nodes the nodes of this page
      * @param int $total how many nodes there are on all pages
-     * @param ContentGraph\Filter\NodeType\NodeTypeCriteria|null $hasChildrenOf see Node::from()
      */
-    public static function from(iterable $nodes, int $total, ListingLinks $links, ?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf = null): self
+    public static function from(iterable $nodes, int $total, ListingLinks $links): self
     {
-        return new self(NodeList::from($nodes, $hasChildrenOf), new ListingMeta($total), $links);
+        return new self(NodeList::from($nodes), new ListingMeta($total), $links);
     }
 
     public static function schema(): Schema

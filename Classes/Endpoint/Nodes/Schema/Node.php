@@ -8,7 +8,6 @@ use Neos\Api\Endpoint\ContentRepositories\Schema\ContentRepositoryId;
 use Neos\Api\Endpoint\NodeTypes\Schema\NodeTypeName;
 use Neos\Api\Endpoint\Workspaces\Schema\WorkspaceName;
 use Neos\ContentRepository\Core\Projection\ContentGraph;
-use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\Flow\Core\Bootstrap;
 use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Flow\ResourceManagement\ResourceManager;
@@ -26,8 +25,8 @@ use Neos\JsonSchema\StringSchema;
 use Neos\JsonSchema\Support\ObjectProperties;
 
 /**
- * A node with its properties and whether it has children. What is related to it (children, descendants, ancestors,
- * references, back references, variants) are operations of their own
+ * A node with its properties. What is related to it (children, descendants, ancestors, references, back references,
+ * variants) are operations of their own
  *
  * The schema is written out: properties is a map, which schematic can't discover from an array
  */
@@ -37,7 +36,6 @@ final readonly class Node implements ProvidesSchema
      * @param list<string> $tags
      * @param list<string> $inheritedTags
      * @param array<string, mixed> $properties
-     * @param bool $hasChildren whether the node has child nodes (of the requested node types)
      */
     public function __construct(
         public ContentRepositoryId $contentRepositoryId,
@@ -56,19 +54,14 @@ final readonly class Node implements ProvidesSchema
         public array $inheritedTags,
         public NodeTimestamps $timestamps,
         public array $properties,
-        public bool $hasChildren,
     ) {
     }
 
     /**
-     * The node, read in its own subgraph: with the visibility it was read with. The services come from the object
-     * manager, a static from() has no injection
-     *
-     * @param ContentGraph\Filter\NodeType\NodeTypeCriteria|null $hasChildrenOf the child nodes hasChildren counts, all if null
+     * The node as it was read. The services come from the object manager, a static from() has no injection
      */
-    public static function from(ContentGraph\Node $node, ?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf = null): self
+    public static function from(ContentGraph\Node $node): self
     {
-        $subgraph = Bootstrap::$staticObjectManager->get(ContentRepositoryRegistry::class)->subgraphForNode($node);
         $tags = $node->tags->withoutInherited()->toStringArray();
         sort($tags);
         $inheritedTags = $node->tags->onlyInherited()->toStringArray();
@@ -91,7 +84,6 @@ final readonly class Node implements ProvidesSchema
             array_values($inheritedTags),
             NodeTimestamps::from($node),
             self::serializedProperties($node->properties),
-            $subgraph->countChildNodes($node->aggregateId, ContentGraph\Filter\CountChildNodesFilter::create(nodeTypes: $hasChildrenOf)) > 0,
         );
     }
 
@@ -172,10 +164,9 @@ final readonly class Node implements ProvidesSchema
                     examples: [['title' => 'Home', 'image' => ['id' => 'a3474e1d-dd60-4a84-82b1-18d2f21891a3', 'url' => 'https://example.com/_Resources/Persistent/…/image.jpg']]],
                     additionalProperties: true,
                 ),
-                hasChildren: BooleanSchema::create(description: 'Whether the node has child nodes, of the node types of hasChildrenOfNodeType if given, e.g. for the toggle of a tree'),
             ),
             additionalProperties: false,
-            required: ['contentRepositoryId', 'workspaceName', 'dimensionSpacePoint', 'originDimensionSpacePoint', 'nodeAggregateId', 'name', 'nodeType', 'label', 'classification', 'isHidden', 'isHiddenByAncestor', 'isShineThrough', 'tags', 'inheritedTags', 'timestamps', 'properties', 'hasChildren'],
+            required: ['contentRepositoryId', 'workspaceName', 'dimensionSpacePoint', 'originDimensionSpacePoint', 'nodeAggregateId', 'name', 'nodeType', 'label', 'classification', 'isHidden', 'isHiddenByAncestor', 'isShineThrough', 'tags', 'inheritedTags', 'timestamps', 'properties'],
         );
     }
 

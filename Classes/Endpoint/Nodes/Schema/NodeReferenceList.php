@@ -28,13 +28,12 @@ final readonly class NodeReferenceList implements ProvidesSchema, \IteratorAggre
 
     /**
      * @param iterable<ContentGraph\Reference> $references
-     * @param ContentGraph\Filter\NodeType\NodeTypeCriteria|null $hasChildrenOf see Node::from()
      */
-    public static function from(iterable $references, ?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf = null): self
+    public static function from(iterable $references): self
     {
         $items = [];
         foreach ($references as $reference) {
-            $items[] = NodeReference::from($reference, $hasChildrenOf);
+            $items[] = NodeReference::from($reference);
         }
         return new self(...$items);
     }

@@ -22,9 +22,9 @@ Neos:
             'Neos\Api\Endpoint\Users\Users': true
             'Neos\Api\Endpoint\Sites\Sites': true
             'Neos\Api\Endpoint\ContentRepositories\ContentRepositories': true
+            'Neos\Api\Endpoint\Workspaces\Workspaces': true
             'Neos\Api\Endpoint\Nodes\Nodes': true
             'Neos\Api\Endpoint\NodeTypes\NodeTypes': true
-            'Neos\Api\Endpoint\Workspaces\Workspaces': true
             'Neos\Api\Endpoint\DataSources\DataSources': true
             'Neos\Api\Endpoint\Assets\Assets': true
             'Neos\Api\Endpoint\AssetTags\AssetTags': true
@@ -42,52 +42,52 @@ Neos:
     # the consent page's groups, the icons are Font Awesome Free (CC BY 4.0)
     scopeGroups:
       "me":
-        label: 'Your profile'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/user.svg'
+        label: "Your profile"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/user.svg"
         position: 10
       "users":
-        label: 'Users'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/users.svg'
+        label: "Users"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/users.svg"
         position: 20
       "sites":
-        label: 'Sites'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/globe.svg'
+        label: "Sites"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/globe.svg"
         position: 30
       "contentrepositories":
-        label: 'Content repositories'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/database.svg'
+        label: "Content repositories"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/database.svg"
         position: 40
       "nodetypes":
-        label: 'Node types'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/cubes.svg'
+        label: "Node types"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/cubes.svg"
         position: 50
       "nodes":
-        label: 'Content'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/file-lines.svg'
+        label: "Content"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/file-lines.svg"
         position: 60
       "workspaces":
-        label: 'Workspaces'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/layer-group.svg'
+        label: "Workspaces"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/layer-group.svg"
         position: 70
       "datasources":
-        label: 'Data sources'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/plug.svg'
+        label: "Data sources"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/plug.svg"
         position: 90
       "assets":
-        label: 'Media'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/image.svg'
+        label: "Media"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/image.svg"
         position: 100
       "assettags":
-        label: 'Media tags'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/tags.svg'
+        label: "Media tags"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/tags.svg"
         position: 110
       "assetcollections":
-        label: 'Media collections'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/folder-open.svg'
+        label: "Media collections"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/folder-open.svg"
         position: 120
       "caches":
-        label: 'Caches'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/bolt.svg'
+        label: "Caches"
+        icon: "resource://Neos.Api/Public/Icons/Scopes/bolt.svg"
         position: 130
     protectedResources:
       # the key is Neos\Api\Infrastructure\Http\OAuthChallengeMiddleware::RESOURCE

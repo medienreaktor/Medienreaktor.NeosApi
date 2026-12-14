@@ -42,7 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replace `include=children|variants|ancestors|references|references.node` and listNodes'
   `filterByHierarchy` and `filterByReference`. References are listed as `NodeReference`
   `{name, properties, node}`. `Node` has no `references`, `children`, `variants` or
-  `ancestors` any more, `hasChildren` is always set (`hasChildrenOfNodeType` narrows it).
+  `ancestors` any more, and no `hasChildren` (`include=hasChildren`, `children.hasChildren` and
+  `hasChildrenOfNodeType` are gone): `listNodeChildren` with `limit=1` tells whether there are any.
   `updateNodeReferences` returns the plain node. `listNodeVariants` takes no `include`.
 - **Breaking: `listNodes` without `filterByNodeAggregateId` lists the whole workspace**, below
   the root node `Neos.Neos:Sites`, no longer below the default site's node.

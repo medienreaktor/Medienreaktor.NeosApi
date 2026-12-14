@@ -11,7 +11,7 @@ use Neos\JsonSchema\StringSchema;
 use Neos\Schematic\Schematic;
 
 /**
- * The node types of filterByNodeType (and hasChildrenOfNodeType), in the filter string syntax of Neos\ContentRepository\Core\Projection\ContentGraph\Filter\NodeType\NodeTypeCriteria
+ * The node types of filterByNodeType, in the filter string syntax of Neos\ContentRepository\Core\Projection\ContentGraph\Filter\NodeType\NodeTypeCriteria
  */
 final readonly class NodeTypeCriteria implements ProvidesSchema
 {

@@ -32,11 +32,10 @@ final readonly class NodeReferenceListingResponse implements ApiResponse, Provid
     /**
      * @param iterable<ContentGraph\Reference> $references the references of this page
      * @param int $total how many references there are on all pages
-     * @param ContentGraph\Filter\NodeType\NodeTypeCriteria|null $hasChildrenOf see Node::from()
      */
-    public static function from(iterable $references, int $total, ListingLinks $links, ?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf = null): self
+    public static function from(iterable $references, int $total, ListingLinks $links): self
     {
-        return new self(NodeReferenceList::from($references, $hasChildrenOf), new ListingMeta($total), $links);
+        return new self(NodeReferenceList::from($references), new ListingMeta($total), $links);
     }
 
     public static function schema(): Schema

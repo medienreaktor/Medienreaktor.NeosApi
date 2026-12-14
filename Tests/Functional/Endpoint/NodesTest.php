@@ -79,7 +79,7 @@ class NodesTest extends ContentRepositoryTestCase
         $token = $this->token('nobody-machine', 'nodes.read');
 
         foreach (['children', 'descendants', 'ancestors', 'references', 'backreferences', 'variants'] as $relation) {
-            $response = $this->get(self::relatedPath('some-node', $relation, ['hasChildrenOfNodeType' => 'Neos.Neos:Document,!Neos.Neos:Shortcut', 'includeRemoved' => 'true']), $token);
+            $response = $this->get(self::relatedPath('some-node', $relation, ['includeRemoved' => 'true']), $token);
             self::assertSame(404, $response->getStatusCode(), $relation . ': ' . $response->getBody());
             self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
         }
@@ -94,18 +94,11 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
-    public function rejectsInvalidHasChildrenNodeTypesAndIncludeRemoved(): void
+    public function rejectsInvalidIncludeRemoved(): void
     {
         $token = $this->token('nobody-machine', 'nodes.read');
 
-        // a syntax error before the content repository is looked up
-        foreach ([self::nodePath('some-node', ['hasChildrenOfNodeType' => '!']), self::listPath(['hasChildrenOfNodeType' => 'Neos.Neos:Document,!'])] as $path) {
-            $response = $this->get($path, $token);
-            self::assertSame(400, $response->getStatusCode(), $path . ': ' . $response->getBody());
-            self::assertStringStartsWith('hasChildrenOfNodeType is invalid', self::json($response)['detail']);
-        }
-        // their schemas reject them
-        self::assertSame(400, $this->get(self::nodePath('some-node', ['hasChildrenOfNodeType' => '']), $token)->getStatusCode());
+        // its schema rejects it
         self::assertSame(400, $this->get(self::nodePath('some-node', ['includeRemoved' => 'yes']), $token)->getStatusCode());
         self::assertSame(400, $this->get(self::listPath(['includeRemoved' => 'yes']), $token)->getStatusCode());
         self::assertSame(404, $this->get(self::listPath(['includeRemoved' => '1']), $token)->getStatusCode());
@@ -809,33 +802,13 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
-    public function readsWhetherNodesHaveChildrenTheirOriginAndReferencedNodes(): void
+    public function readsTheOriginReferencesAndBackReferencesOfNodes(): void
     {
         $this->requireLiveWorkspaceAndAdministrator();
         $siteNodeId = $this->siteNodeId();
         $token = $this->token('admin-machine', 'nodes.read nodes.create nodes.update');
         $parent = $this->createPage($token, $siteNodeId, 'Parent');
         $child = $this->createPage($token, $parent, 'Child');
-
-        $response = $this->get(self::path($parent, self::IN_LIVE + ['hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token);
-        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertTrue(self::json($response)['hasChildren']);
-        // the main collection and the child page, neither has child documents
-        $response = $this->get(self::path($parent . '/children', self::IN_LIVE + ['hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token);
-        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame(['main' => false, $child => false], array_column(array_map(static fn (array $child) => [$child['name'] ?? $child['nodeAggregateId'], $child['hasChildren']], self::json($response)['data']), 1, 0));
-
-        // all child nodes by default: the main collection
-        self::assertTrue(self::json($this->get(self::path($child, self::IN_LIVE), $token))['hasChildren']);
-        self::assertFalse(self::json($this->get(self::path($child, self::IN_LIVE + ['hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token))['hasChildren']);
-        $response = $this->get(self::path($child, self::IN_LIVE + ['hasChildrenOfNodeType' => 'Vendor.Unknown:Type']), $token);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('There is no node type Vendor.Unknown:Type (hasChildrenOfNodeType)', self::json($response)['detail']);
-
-        // the child nodes of the site as well
-        $response = $this->get(self::path($siteNodeId . '/children', self::IN_LIVE + ['filterByNodeType' => 'Neos.Demo:Document.Page,!Neos.Demo:Document.NotFoundPage', 'hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token);
-        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame([$parent => true], array_column(self::json($response)['data'], 'hasChildren', 'nodeAggregateId'));
 
         // the origin of what is shown: en_GB falls back to en_US
         $node = self::json($this->get(self::path($child, ['workspaceName' => 'live', 'dimensionSpacePoint' => '{"language":"en_GB"}']), $token));
@@ -943,7 +916,6 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         $node = self::json($response);
         self::assertSame(['removed'], $node['tags']);
-        self::assertTrue($node['hasChildren']);
         // what is below and above it as well
         self::assertContains($child, array_column(self::json($this->get(self::path($parent . '/children', self::IN_LIVE + ['includeRemoved' => 'true']), $token))['data'], 'nodeAggregateId'));
         self::assertSame([$parent, $siteNodeId], array_column(self::json($this->get(self::path($child . '/ancestors', self::IN_LIVE + ['includeRemoved' => 'true']), $token))['data'], 'nodeAggregateId'));

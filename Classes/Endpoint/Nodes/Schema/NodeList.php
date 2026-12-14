@@ -28,13 +28,12 @@ final readonly class NodeList implements ProvidesSchema, \IteratorAggregate
 
     /**
      * @param iterable<ContentGraph\Node> $nodes
-     * @param ContentGraph\Filter\NodeType\NodeTypeCriteria|null $hasChildrenOf see Node::from()
      */
-    public static function from(iterable $nodes, ?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf = null): self
+    public static function from(iterable $nodes): self
     {
         $items = [];
         foreach ($nodes as $node) {
-            $items[] = Node::from($node, $hasChildrenOf);
+            $items[] = Node::from($node);
         }
         return new self(...$items);
     }
