@@ -227,7 +227,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes',
         method: 'POST',
         summary: 'Create a node',
-        description: 'Creates a node of the node type below the parent in the workspace, with the dimension space point as its origin (CreateNodeAggregateWithNode): before the succeeding sibling, else as the parent\'s last child, with the given aggregate id, else a new one. The properties are set as for updateNodeProperties, over the node type\'s defaults, a document without uriPathSegment gets one from its title as in the Neos backend. The references are set as for updateNodeReferences right after the node is created: if they can\'t be (e.g. an unknown target), it\'s a 422 and the node stays without them. Tethered child nodes (e.g. a page\'s main collection) are created with it, with the ids of tetheredDescendantNodeAggregateIds by node path, else new ones: a client that knows them in advance can create content in them right away. A path the node type has no tethered descendant at, or an id given twice or the node\'s own, is a 422. An unknown, abstract or root node type, one the parent doesn\'t allow below it, a sibling that isn\'t a child of the parent or properties that can\'t be written are a 422, an aggregate id that is taken a 409. Whether the account may create the node there is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the new node as getNode returns it.',
+        description: 'Creates a node of the node type below the parent in the workspace, with the dimension space point as its origin (CreateNodeAggregateWithNode): before the succeeding sibling, else as the parent\'s last child, with the given aggregate id, else a new one. The properties are set as for updateNodeProperties, over the node type\'s defaults, a document without uriPathSegment gets one from its title as in the Neos backend. The references are set with it, checked as updateNodeReferences checks them: references the node type doesn\'t declare, targets that don\'t exist or aren\'t in the dimension space point, ones the reference doesn\'t allow (its node types or maxItems) or properties that can\'t be written are a 422, and the node isn\'t created. Tethered child nodes (e.g. a page\'s main collection) are created with it, with the ids of tetheredDescendantNodeAggregateIds by node path, else new ones: a client that knows them in advance can create content in them right away. A path the node type has no tethered descendant at, or an id given twice or the node\'s own, is a 422. An unknown, abstract or root node type, one the parent doesn\'t allow below it, a sibling that isn\'t a child of the parent or properties that can\'t be written are a 422, an aggregate id that is taken a 409. Whether the account may create the node there is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the new node as getNode returns it.',
         operationId: 'createNode',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_CREATE],
@@ -314,16 +314,21 @@ final readonly class Nodes
         if (count(array_unique($tetheredIdValues)) !== count($tetheredIdValues) || in_array($nodeAggregateId->value, $tetheredIdValues, true)) {
             return UnprocessableContentResponse::because('The tetheredDescendantNodeAggregateIds must differ from each other and from the node\'s nodeAggregateId');
         }
-        $origin = OriginDimensionSpacePoint::fromDimensionSpacePoint($point);
+        // CreateNodeAggregateWithNode doesn't check the references as SetNodeReferences does
+        $referenceProblems = $this->propertyValues->referenceProblems($nodeType, $referencesToWrite, $contentRepository->getContentGraph($workspace), $point, $contentRepository->getNodeTypeManager());
+        if ($referenceProblems !== []) {
+            return UnprocessableContentResponse::because(implode('. ', $referenceProblems));
+        }
         try {
             $contentRepository->handle(CreateNodeAggregateWithNode::create(
                 $workspace,
                 $nodeAggregateId,
                 $nodeTypeName,
-                $origin,
+                OriginDimensionSpacePoint::fromDimensionSpacePoint($point),
                 $parent->aggregateId,
                 $newNode->succeedingSiblingNodeAggregateId?->toNodeAggregateId(),
                 $propertyValues,
+                $referencesToWrite,
             )->withTetheredDescendantNodeAggregateIds($tetheredIds));
         } catch (AccessDenied) {
             return ForbiddenResponse::because(sprintf('You may not create a node below the node %s in the workspace %s', $parent->aggregateId->value, $workspace->value));
@@ -335,20 +340,6 @@ final readonly class Nodes
             return ConflictResponse::because(sprintf('The node %s isn\'t in the dimension space point %s', $parent->aggregateId->value, $point->toJson()));
         } catch (NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException | PropertyCannotBeSet $exception) {
             return UnprocessableContentResponse::because($exception->getMessage());
-        }
-        // CreateNodeAggregateWithNode takes references as well, but doesn't check them (targets, constraints), SetNodeReferences does
-        if ($newNode->references !== []) {
-            $failed = null;
-            try {
-                $contentRepository->handle(SetNodeReferences::create($workspace, $nodeAggregateId, $origin, $referencesToWrite));
-            } catch (AccessDenied) {
-                $failed = sprintf('You may not create a node below the node %s in the workspace %s', $parent->aggregateId->value, $workspace->value);
-            } catch (ReferenceCannotBeSet | NodeAggregateCurrentlyDoesNotExist | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint | NodeAggregateIsRoot $exception) {
-                $failed = $exception->getMessage();
-            }
-            if ($failed !== null) {
-                return UnprocessableContentResponse::because(sprintf('The node %s was created without its references, which can\'t be set: %s', $nodeAggregateId->value, $failed));
-            }
         }
         $created = $subgraph->findNodeById($nodeAggregateId);
         return $created !== null
@@ -939,18 +930,18 @@ final readonly class Nodes
         }
         // the content repository rejects a command without changes
         if ($values !== []) {
-                try {
-                    // in the requested point, not the node's origin: the content repository decides whether it may be changed there
-                    $contentRepository->handle(SetNodeProperties::create($workspace, $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $propertyValues));
-                } catch (AccessDenied) {
-                    return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
-                } catch (DimensionSpacePointIsNotYetOccupied) {
-                    // the node only shines through in the requested point, Neos' UI creates the variant silently
-                    return ConflictResponse::because(sprintf('The node is shown in the dimension space point %s with the content of %s, create a variant in %1$s first', $point->toJson(), $node->originDimensionSpacePoint->toJson()));
-                } catch (PropertyCannotBeSet $exception) {
-                    // PropertyValues checks the same, in case they disagree
-                    return UnprocessableContentResponse::because($exception->getMessage());
-                }
+            try {
+                // in the requested point, not the node's origin: the content repository decides whether it may be changed there
+                $contentRepository->handle(SetNodeProperties::create($workspace, $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $propertyValues));
+            } catch (AccessDenied) {
+                return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
+            } catch (DimensionSpacePointIsNotYetOccupied) {
+                // the node only shines through in the requested point, Neos' UI creates the variant silently
+                return ConflictResponse::because(sprintf('The node is shown in the dimension space point %s with the content of %s, create a variant in %1$s first', $point->toJson(), $node->originDimensionSpacePoint->toJson()));
+            } catch (PropertyCannotBeSet $exception) {
+                // PropertyValues checks the same, in case they disagree
+                return UnprocessableContentResponse::because($exception->getMessage());
+            }
         }
         $changed = $subgraph->findNodeById($node->aggregateId);
         return $changed !== null

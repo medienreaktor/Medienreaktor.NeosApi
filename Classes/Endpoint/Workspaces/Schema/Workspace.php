@@ -20,16 +20,16 @@ final readonly class Workspace implements ProvidesSchema
      * @param WorkspaceName|null $baseWorkspaceName the workspace changes are published to, null for a root workspace
      * @param string $title the title Neos shows, the name if none was given
      * @param string $description empty if none was given
-     * @param UserId|null $ownerId the Neos user whose personal workspace it is, null for the other classifications
+     * @param UserId|null $ownerUserId the Neos user whose personal workspace it is, null for the other classifications
      * @param bool $hasPublishableChanges whether it has changes not yet published to its base workspace
      */
     public function __construct(
-        public WorkspaceName $name,
+        public WorkspaceName $workspaceName,
         public ?WorkspaceName $baseWorkspaceName,
         public string $title,
         public string $description,
         public WorkspaceClassification $classification,
-        public ?UserId $ownerId,
+        public ?UserId $ownerUserId,
         public WorkspaceStatus $status,
         public bool $hasPublishableChanges,
         public WorkspacePermissions $permissions,

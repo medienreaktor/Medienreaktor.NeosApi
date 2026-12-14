@@ -49,6 +49,6 @@ final readonly class WorkspaceCreatedResponse implements ApiResponseWithHeaders
     public function headers(): array
     {
         // resolved against POST …/cr/{contentRepositoryId}/workspaces, this is …/workspaces/{workspaceName}
-        return ['Location' => 'workspaces/' . $this->workspace->name->value];
+        return ['Location' => 'workspaces/' . $this->workspace->workspaceName->value];
     }
 }

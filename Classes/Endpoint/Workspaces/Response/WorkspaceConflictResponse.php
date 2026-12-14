@@ -8,7 +8,6 @@ use Neos\Api\Endpoint\Workspaces\Domain\ChangeLocator;
 use Neos\Api\Endpoint\Workspaces\Domain\ReadableWorkspace;
 use Neos\Api\Endpoint\Workspaces\Schema\ConflictingChange;
 use Neos\Api\Endpoint\Workspaces\Schema\ConflictingChangeList;
-use Neos\Api\Endpoint\Workspaces\Schema\DocumentAggregateIdList;
 use Neos\Api\Endpoint\Workspaces\Schema\WorkspaceConflictProblem;
 use Neos\ContentRepository\Core\Feature\WorkspaceRebase\Exception\PartialWorkspaceRebaseFailed;
 use Neos\ContentRepository\Core\Feature\WorkspaceRebase\Exception\WorkspaceRebaseFailed;
@@ -19,8 +18,7 @@ use Neos\OpenApi\Support\HttpStatusCode;
 use Neos\OpenApi\Support\MediaTypeRange;
 
 /**
- * A 409 for a publish, discard or rebase whose changes conflict, with the conflicting changes and the documents done
- * before the conflict
+ * A 409 for a publish, discard or rebase whose changes conflict, with the conflicting changes
  */
 final readonly class WorkspaceConflictResponse implements ApiResponse
 {
@@ -65,10 +63,6 @@ final readonly class WorkspaceConflictResponse implements ApiResponse
         return new self(self::problem('removed', $detail, new ConflictingChangeList(), 0));
     }
 
-    /**
-     * Nothing is completed before a conflict: a publish or discard is one command (completedDocumentAggregateIds and
-     * numberOfCompletedChanges stay in the schema for clients of 2.0, always empty and 0)
-     */
     private static function problem(string $title, string $detail, ConflictingChangeList $conflicts, int $inaccessibleConflicts): WorkspaceConflictProblem
     {
         return new WorkspaceConflictProblem(
@@ -78,8 +72,6 @@ final readonly class WorkspaceConflictResponse implements ApiResponse
             $detail,
             $conflicts,
             $inaccessibleConflicts,
-            new DocumentAggregateIdList(),
-            0,
         );
     }
 

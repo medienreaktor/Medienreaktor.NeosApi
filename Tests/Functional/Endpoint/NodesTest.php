@@ -769,6 +769,36 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
+    public function createsNodesWithTheirReferencesOrNotAtAll(): void
+    {
+        $this->requireLiveWorkspaceAndAdministrator();
+        $siteNodeId = $this->siteNodeId();
+        $token = $this->token('admin-machine', 'nodes.read nodes.create');
+        $response = $this->post(self::path('', self::IN_LIVE), $token, ['nodeType' => 'Neos.Demo:Document.Page', 'parentNodeAggregateId' => $siteNodeId, 'nodeAggregateId' => 'redirect-page', 'properties' => ['title' => 'Thanks'], 'tetheredDescendantNodeAggregateIds' => ['main' => 'form-main']]);
+        self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
+        $form = ['nodeType' => 'Neos.Demo:Content.ContactForm', 'parentNodeAggregateId' => 'form-main', 'nodeAggregateId' => 'contact-form'];
+
+        // checked as SetNodeReferences checks them, before the node is created: no node without its references
+        foreach (
+            [
+            'There is no node unknown-page in the workspace live to reference in redirect' => [['nodeAggregateId' => 'unknown-page']],
+            'The references redirect can have 1 nodes at most, not 2' => [['nodeAggregateId' => 'redirect-page'], ['nodeAggregateId' => $siteNodeId]],
+            ] as $detail => $redirect
+        ) {
+            $response = $this->post(self::path('', self::IN_LIVE), $token, $form + ['references' => ['redirect' => $redirect]]);
+            self::assertSame(422, $response->getStatusCode(), (string)$response->getBody());
+            self::assertSame($detail, self::json($response)['detail']);
+            self::assertSame(404, $this->get(self::path('contact-form', self::IN_LIVE), $token)->getStatusCode());
+        }
+
+        // one command with the node
+        $response = $this->post(self::path('', self::IN_LIVE), $token, $form + ['references' => ['redirect' => [['nodeAggregateId' => 'redirect-page']]]]);
+        self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
+        $references = self::json($this->get(self::path('contact-form/references', self::IN_LIVE), $token))['data'];
+        self::assertSame([['redirect', 'redirect-page']], array_map(static fn (array $reference) => [$reference['name'], $reference['node']['nodeAggregateId']], $references));
+    }
+
+    #[Test]
     public function createsTetheredNodesWithTheGivenIds(): void
     {
         $this->requireLiveWorkspaceAndAdministrator();
@@ -967,7 +997,6 @@ class NodesTest extends ContentRepositoryTestCase
         // sorted, then by level and position
         self::assertSame([[$trackB, $trackA, $spot, $hidden, $deep, $child], 6], $list($title + ['sort' => '-properties.title']));
         self::assertSame([[$trackA, $hidden, $trackB, $child, $spot, $deep], 6], $list($title + ['sort' => 'properties.notThere']));
-
     }
 
     #[Test]

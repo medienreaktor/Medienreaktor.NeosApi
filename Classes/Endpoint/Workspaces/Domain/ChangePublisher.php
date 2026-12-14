@@ -27,6 +27,11 @@ use Neos\Neos\Domain\SubtreeTagging\SoftRemoval\SoftRemovalGarbageCollector;
  * and left the documents before it published. What fails is the content repository's exception, the operation maps
  * it: AccessDenied, WorkspaceRebaseFailed, PartialWorkspaceRebaseFailed (the selected changes depend on others),
  * NodeAggregateCurrentlyDoesNotExist (a selected site or document removed meanwhile)
+ *
+ * The changes of a document are the ones ChangeLocator locates in it, as listWorkspaceChanges lists them: a change to a
+ * whole aggregate (no origin, e.g. a new node type) belongs to the closest document only. Neos' service takes such a
+ * change along with every ancestor document (isChangePublishableWithinAncestorScope()), which listing and publishing
+ * by document wouldn't agree on
  */
 #[Flow\Scope('singleton')]
 final readonly class ChangePublisher

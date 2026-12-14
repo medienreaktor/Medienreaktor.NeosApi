@@ -9,8 +9,7 @@ use Neos\JsonSchema\Schema;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
 /**
- * An RFC 9457 problem document (as Shared\Response\Conflict's) with the conflicting changes and what was done before
- * the conflict as extension members
+ * An RFC 9457 problem document (as Shared\Response\Conflict's) with the conflicting changes as extension members
  */
 final readonly class WorkspaceConflictProblem implements ProvidesSchema
 {
@@ -21,8 +20,6 @@ final readonly class WorkspaceConflictProblem implements ProvidesSchema
      * @param string $detail a human-readable explanation
      * @param ConflictingChangeList $conflicts the conflicting changes of nodes the account may read
      * @param int $inaccessibleConflicts how many conflicting changes are about nodes the account may not read, left out of conflicts
-     * @param DocumentAggregateIdList $completedDocumentAggregateIds always empty: the selected changes are published or discarded together, none of them before a conflict (kept for clients of 2.0, where documents went one by one)
-     * @param int $numberOfCompletedChanges always 0, as completedDocumentAggregateIds is empty
      */
     public function __construct(
         public string $type,
@@ -31,8 +28,6 @@ final readonly class WorkspaceConflictProblem implements ProvidesSchema
         public string $detail,
         public ConflictingChangeList $conflicts,
         public int $inaccessibleConflicts,
-        public DocumentAggregateIdList $completedDocumentAggregateIds,
-        public int $numberOfCompletedChanges,
     ) {
     }
 

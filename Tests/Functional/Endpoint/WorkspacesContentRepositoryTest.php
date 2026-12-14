@@ -7,6 +7,9 @@ namespace Neos\Api\Tests\Functional\Endpoint;
 use Neos\ContentRepository\Core\DimensionSpace\DimensionSpacePoint;
 use Neos\ContentRepository\Core\DimensionSpace\OriginDimensionSpacePoint;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Command\CreateNodeAggregateWithNode;
+use Neos\ContentRepository\Core\Feature\NodeTypeChange\Command\ChangeNodeAggregateType;
+use Neos\ContentRepository\Core\Feature\NodeTypeChange\Dto\NodeAggregateTypeChangeChildConstraintConflictResolutionStrategy;
+use Neos\ContentRepository\Core\Projection\ContentGraph\NodeAggregate;
 use Neos\ContentRepository\Core\Feature\NodeModification\Command\SetNodeProperties;
 use Neos\ContentRepository\Core\Feature\NodeModification\Dto\PropertyValuesToWrite;
 use Neos\ContentRepository\Core\Feature\NodeMove\Command\MoveNodeAggregate;
@@ -60,7 +63,7 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('workspaces/team', $response->getHeaderLine('Location'));
         $workspace = self::json($response);
-        self::assertSame(['shared', 'live', true], [$workspace['classification'], $workspace['baseWorkspaceName'], $workspace['permissions']['manage']]);
+        self::assertSame(['team', 'shared', 'live', null, true], [$workspace['workspaceName'], $workspace['classification'], $workspace['baseWorkspaceName'], $workspace['ownerUserId'], $workspace['permissions']['manage']]);
         self::assertSame([['group', 'Neos.Neos:AbstractEditor', 'collaborator'], ['user', $this->editorId, 'manager']], $this->roles('team'));
 
         // the classification's name, no longer a visibility
@@ -70,9 +73,9 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame([['user', $this->editorId, 'manager']], $this->roles('secret'));
 
-        $response = $this->post('/api/cr/default/workspaces', $token, ['classification' => 'personal', 'name' => 'mine']);
+        $response = $this->post('/api/cr/default/workspaces', $token, ['classification' => 'personal', 'workspaceName' => 'mine']);
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame(['personal', 'Edda Editor'], [self::json($response)['classification'], self::json($response)['title']]);
+        self::assertSame(['mine', 'personal', 'Edda Editor', $this->editorId], [self::json($response)['workspaceName'], self::json($response)['classification'], self::json($response)['title'], self::json($response)['ownerUserId']]);
         $response = $this->post('/api/cr/default/workspaces', $token, ['classification' => 'personal']);
         self::assertSame(409, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('The user has a personal workspace mine in the content repository default already', self::json($response)['detail']);
@@ -80,7 +83,9 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
         $response = $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team']);
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('workspaces/team-1', $response->getHeaderLine('Location'));
-        $response = $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team', 'name' => 'team']);
+        // the field of 2.0, renamed after Workspace's workspaceName
+        self::assertSame(400, $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team', 'name' => 'other'])->getStatusCode());
+        $response = $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team', 'workspaceName' => 'team']);
         self::assertSame(409, $response->getStatusCode(), (string)$response->getBody());
         $response = $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team', 'baseWorkspaceName' => 'unknown']);
         self::assertSame(422, $response->getStatusCode(), (string)$response->getBody());
@@ -145,6 +150,26 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
     }
 
     #[Test]
+    public function publishesAChangeToAWholeAggregateWithItsClosestDocumentOnly(): void
+    {
+        $this->createPage('live', 'child-page', self::PAGE);
+        $this->createTeamWorkspace();
+        $token = $this->token('editor-machine', 'workspaces.publish workspaces.read');
+        $this->handle(ChangeNodeAggregateType::create(WorkspaceName::fromString('team'), NodeAggregateId::fromString('child-page'), NodeTypeName::fromString('Neos.Demo:Document.LandingPage'), NodeAggregateTypeChangeChildConstraintConflictResolutionStrategy::STRATEGY_DELETE));
+        $changes = self::json($this->get('/api/cr/default/workspaces/team/changes', $token))['data'];
+        // the new node type and the tethered node it brings, both in the child page
+        self::assertContains(['child-page', 'child-page', null], array_map(static fn (array $change) => [$change['nodeAggregateId'], $change['documentAggregateId'], $change['originDimensionSpacePoint']], $changes));
+        self::assertSame(['child-page'], array_values(array_unique(array_column($changes, 'documentAggregateId'))));
+
+        // as listed, not with every ancestor document as Neos' WorkspacePublishingService would
+        $response = $this->post('/api/cr/default/workspaces/team/publish', $token, ['documentAggregateIds' => [self::PAGE]]);
+        self::assertSame(0, self::json($response)['numberOfPublishedChanges'], (string)$response->getBody());
+        $response = $this->post('/api/cr/default/workspaces/team/publish', $token, ['documentAggregateIds' => ['child-page']]);
+        self::assertSame(count($changes), self::json($response)['numberOfPublishedChanges'], (string)$response->getBody());
+        self::assertSame('Neos.Demo:Document.LandingPage', $this->nodeAggregate('live', 'child-page')?->nodeTypeName->value);
+    }
+
+    #[Test]
     public function aConflictPublishesNoneOfTheSelectedDocuments(): void
     {
         $this->createTeamWorkspace();
@@ -158,8 +183,6 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
         self::assertSame(409, $response->getStatusCode(), (string)$response->getBody());
         $problem = self::json($response);
         self::assertSame('partial', $problem['title']);
-        self::assertSame([], $problem['completedDocumentAggregateIds']);
-        self::assertSame(0, $problem['numberOfCompletedChanges']);
         self::assertSame(0, $problem['inaccessibleConflicts']);
         self::assertContains('new-child', array_column($problem['conflicts'], 'nodeAggregateId'));
         self::assertContains('node_has_been_created', array_column($problem['conflicts'], 'typeOfChange'));
@@ -219,7 +242,6 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
             self::assertSame([self::PAGE, 'node_has_been_deleted'], [$problem['conflicts'][0]['nodeAggregateId'], $problem['conflicts'][0]['reason']]);
             // the title set in the workspace
             self::assertSame('node_has_been_changed', $problem['conflicts'][0]['typeOfChange']);
-            self::assertSame([[], 0], [$problem['completedDocumentAggregateIds'], $problem['numberOfCompletedChanges']]);
         }
 
         $response = $this->post('/api/cr/default/workspaces/team/rebase', $token, ['strategy' => 'force']);
@@ -585,7 +607,7 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
         return array_map(static fn (array $assignment) => [$assignment['subject']['type'], $assignment['subject']['id'], $assignment['role']], $listing['data']);
     }
 
-    private function nodeAggregate(string $workspaceName, string $nodeAggregateId): ?object
+    private function nodeAggregate(string $workspaceName, string $nodeAggregateId): ?NodeAggregate
     {
         return $this->withoutAuthorizationChecks(fn () => $this->contentRepository()->getContentGraph(WorkspaceName::fromString($workspaceName))->findNodeAggregateById(NodeAggregateId::fromString($nodeAggregateId)));
     }

@@ -205,7 +205,7 @@ class WorkspacesTest extends EndpointTestCase
         self::assertSame(400, $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team', 'classification' => 'team'])->getStatusCode());
         // public or private, shared is the classification
         self::assertSame(400, $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team', 'visibility' => 'shared'])->getStatusCode());
-        self::assertSame(400, $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team', 'name' => 'Not_A_Name'])->getStatusCode());
+        self::assertSame(400, $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team', 'workspaceName' => 'Not_A_Name'])->getStatusCode());
         self::assertSame(400, $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team', 'baseWorkspaceName' => 'Not_A_Name'])->getStatusCode());
         self::assertSame(400, $this->post('/api/cr/default/workspaces', $token, ['title' => 'Team', 'owner' => 'someone'])->getStatusCode());
     }
@@ -828,13 +828,11 @@ class WorkspacesTest extends EndpointTestCase
     }
 
     #[Test]
-    public function documentsTheVisibilitiesAndWhatAConflictCompleted(): void
+    public function documentsTheVisibilitiesAndTheConflicts(): void
     {
         $schemas = self::json($this->get('/api/openapi.json', null))['components']['schemas'];
 
         self::assertSame(['public', 'private'], $schemas['WorkspaceVisibility']['enum']);
-        foreach (['conflicts', 'inaccessibleConflicts', 'completedDocumentAggregateIds', 'numberOfCompletedChanges'] as $member) {
-            self::assertArrayHasKey($member, $schemas['WorkspaceConflictProblem']['properties']);
-        }
+        self::assertSame(['type', 'title', 'status', 'detail', 'conflicts', 'inaccessibleConflicts'], array_keys($schemas['WorkspaceConflictProblem']['properties']));
     }
 }

@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Nodes\Domain;
 
+use Neos\ContentRepository\Core\DimensionSpace\DimensionSpacePoint;
 use Neos\ContentRepository\Core\Feature\NodeModification\Dto\PropertyValuesToWrite;
 use Neos\ContentRepository\Core\Feature\NodeReferencing\Dto\NodeReferencesForName;
 use Neos\ContentRepository\Core\Feature\NodeReferencing\Dto\NodeReferencesToWrite;
 use Neos\ContentRepository\Core\Feature\NodeReferencing\Dto\NodeReferenceToWrite;
 use Neos\ContentRepository\Core\SharedModel\Node\NodeAggregateId;
 use Neos\ContentRepository\Core\SharedModel\Node\ReferenceName;
+use Neos\ContentRepository\Core\NodeType\ConstraintCheck;
 use Neos\ContentRepository\Core\NodeType\NodeType;
+use Neos\ContentRepository\Core\NodeType\NodeTypeManager;
+use Neos\ContentRepository\Core\Projection\ContentGraph\ContentGraphInterface;
 use Neos\Flow\Annotations as Flow;
 use Neos\Media\Domain\Model\AssetInterface;
 use Neos\Media\Domain\Model\ImageInterface;
@@ -81,6 +85,48 @@ final readonly class PropertyValues
             );
         }
         return NodeReferencesToWrite::create(...$referencesForNames);
+    }
+
+    /**
+     * Why the references can't be set on a node of the node type in the dimension space point, empty if they can: the
+     * checks of the content repository's SetNodeReferences, in its order (maxItems, then each target exists, isn't a
+     * root node, is in the point and is of a node type the reference allows). CreateNodeAggregateWithNode takes
+     * references without these checks. The node types with ConstraintCheck, as the content repository checks them:
+     * it's @internal, there's no other way to read a reference's constraints.nodeTypes
+     *
+     * @return list<string>
+     */
+    public function referenceProblems(NodeType $nodeType, NodeReferencesToWrite $references, ContentGraphInterface $contentGraph, DimensionSpacePoint $dimensionSpacePoint, NodeTypeManager $nodeTypeManager): array
+    {
+        $problems = [];
+        foreach ($references as $referencesForName) {
+            $name = $referencesForName->referenceName->value;
+            /** @var array{constraints?: array{maxItems?: int, nodeTypes?: array<string, bool>}} $declaration */
+            $declaration = $nodeType->getReferences()[$name] ?? [];
+            $maxItems = $declaration['constraints']['maxItems'] ?? null;
+            if ($maxItems !== null && count($referencesForName->references) > $maxItems) {
+                $problems[] = sprintf('The references %s can have %d nodes at most, not %d', $name, $maxItems, count($referencesForName->references));
+            }
+        }
+        foreach ($references as $referencesForName) {
+            $name = $referencesForName->referenceName->value;
+            /** @var array{constraints?: array{maxItems?: int, nodeTypes?: array<string, bool>}} $declaration */
+            $declaration = $nodeType->getReferences()[$name] ?? [];
+            $allowedNodeTypes = ConstraintCheck::create($declaration['constraints']['nodeTypes'] ?? []);
+            foreach ($referencesForName->references as $reference) {
+                $target = $reference->targetNodeAggregateId->value;
+                $targetAggregate = $contentGraph->findNodeAggregateById($reference->targetNodeAggregateId);
+                $targetNodeType = $targetAggregate !== null ? $nodeTypeManager->getNodeType($targetAggregate->nodeTypeName) : null;
+                $problems[] = match (true) {
+                    $targetAggregate === null => sprintf('There is no node %s in the workspace %s to reference in %s', $target, $contentGraph->getWorkspaceName()->value, $name),
+                    $targetAggregate->classification->isRoot() => sprintf('The node %s is a root node, it can\'t be referenced in %s', $target, $name),
+                    !$targetAggregate->coversDimensionSpacePoint($dimensionSpacePoint) => sprintf('The node %s isn\'t in the dimension space point %s, it can\'t be referenced in %s', $target, $dimensionSpacePoint->toJson(), $name),
+                    $targetNodeType === null || !$allowedNodeTypes->isNodeTypeAllowed($targetNodeType) => sprintf('The references %s don\'t allow nodes of the node type %s like %s', $name, $targetAggregate->nodeTypeName->value, $target),
+                    default => null,
+                };
+            }
+        }
+        return array_values(array_filter($problems));
     }
 
     /**

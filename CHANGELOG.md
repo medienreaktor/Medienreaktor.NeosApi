@@ -56,6 +56,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `includeRemoved=true` reads the node and the document, `listNodeAncestors` their ancestors. A
   page of events no longer ends early for its diffs (`workspaceEvents.maxRead` limits the
   events read only).
+- **Breaking: `Workspace` has `workspaceName` and `ownerUserId`** instead of `name` and
+  `ownerId`, as Neos and `Node` name them. `createWorkspace` takes `workspaceName` instead of
+  `name` in its body, `name` is a 400.
+- **Breaking: `WorkspaceConflictProblem` has no `completedDocumentAggregateIds` and
+  `numberOfCompletedChanges` any more.** They were always empty and 0: a publish or discard of
+  selected documents is one command, nothing is done before a conflict.
+- **`createNode` sets the references with the node, in one command.** References that can't be
+  set (an unknown target, a node type the reference doesn't allow, more than its `maxItems`)
+  are a 422 before anything is created, no longer a 422 after the node was created without
+  them.
 - **Breaking: node listings are `NodeListingResponse` and `NodeVariantListingResponse`**
   instead of `PaginatedNodeListing` and `NodeVariantListing`, the JSON bodies are unchanged.
 - **Breaking: workspace listings are `WorkspaceListingResponse`,
