@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Infrastructure\Json;
+namespace Neos\Api\Utility\Json;
 
 /**
  * Decoded JSON for response bodies

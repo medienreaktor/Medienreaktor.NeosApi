@@ -89,7 +89,7 @@ Neos:
         icon: "resource://Neos.Api/Public/Icons/Scopes/bolt.svg"
         position: 130
     protectedResources:
-      # the key is Neos\Api\Infrastructure\Http\OAuthChallengeMiddleware::RESOURCE
+      # the key is Neos\Api\Http\OAuthChallengeMiddleware::RESOURCE
       "Neos.Api":
         path: "api"
         name: "Neos API"
@@ -111,15 +111,15 @@ Neos:
         # before Flow's parseBody, which would read php://input as a query string
         "Neos.Api:multipartBody":
           position: "before parseBody"
-          middleware: 'Neos\Api\Infrastructure\Http\MultipartBodyMiddleware'
+          middleware: 'Neos\Api\Http\MultipartBodyMiddleware'
         "Neos.Api:oauthChallenge":
           position: "before dispatch"
-          middleware: 'Neos\Api\Infrastructure\Http\OAuthChallengeMiddleware'
+          middleware: 'Neos\Api\Http\OAuthChallengeMiddleware'
         # around oauthChallenge, so its 401 and 403 get the headers as well
         "Neos.Api:cacheHeaders":
           position: "before Neos.Api:oauthChallenge"
-          middleware: 'Neos\Api\Infrastructure\Http\ApiCacheHeadersMiddleware'
+          middleware: 'Neos\Api\Http\ApiCacheHeadersMiddleware'
         # around cacheHeaders, so Vary lists Authorization before Accept-Language
         "Neos.Api:language":
           position: "before Neos.Api:cacheHeaders"
-          middleware: 'Neos\Api\Infrastructure\Http\ApiLanguageMiddleware'
+          middleware: 'Neos\Api\Http\ApiLanguageMiddleware'

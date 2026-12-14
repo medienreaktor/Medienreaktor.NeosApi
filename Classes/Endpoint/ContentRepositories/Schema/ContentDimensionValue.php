@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\ContentRepositories\Schema;
 
-use Neos\Api\Infrastructure\I18n\Label;
+use Neos\Api\Utility\I18n\Label;
 use Neos\ContentRepository\Core\Dimension;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;

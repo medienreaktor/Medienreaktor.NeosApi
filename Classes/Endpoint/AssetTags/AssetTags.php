@@ -9,7 +9,7 @@ use Neos\Api\Endpoint\AssetTags\RequestBody\AssetTagUpdate;
 use Neos\Api\Endpoint\AssetTags\Response\AssetTagCreatedResponse;
 use Neos\Api\Endpoint\AssetTags\Response\AssetTagListingResponse;
 use Neos\Api\Endpoint\AssetTags\Response\AssetTagResponse;
-use Neos\Api\Infrastructure\Http\JsonBody;
+use Neos\Api\Http\JsonBody;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Response\NotFoundResponse;

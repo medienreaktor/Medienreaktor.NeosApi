@@ -14,7 +14,7 @@ use Neos\Api\Endpoint\Sites\Response\DomainResponse;
 use Neos\Api\Endpoint\Sites\Response\SiteCreatedResponse;
 use Neos\Api\Endpoint\Sites\Response\SiteResponse;
 use Neos\Api\Endpoint\Sites\Response\SiteListingResponse;
-use Neos\Api\Infrastructure\Http\JsonBody;
+use Neos\Api\Http\JsonBody;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Response\ConflictResponse;

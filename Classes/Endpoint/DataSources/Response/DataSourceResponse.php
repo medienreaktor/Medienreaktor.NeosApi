@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\DataSources\Response;
 
-use Neos\Api\Infrastructure\Json\JsonValues;
 use Neos\Api\Shared\Response\SuccessfulTrait;
+use Neos\Api\Utility\Json\JsonValues;
 use Neos\JsonSchema\AnySchema;
 use Neos\JsonSchema\ObjectSchema;
 use Neos\JsonSchema\ProvidesSchema;

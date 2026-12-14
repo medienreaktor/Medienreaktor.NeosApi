@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Infrastructure\Http;
+namespace Neos\Api\Http;
 
 use Psr\Http\Message\ServerRequestInterface;
 

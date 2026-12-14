@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Options\Schema;
 
 use Neos\Api\Endpoint\NodeTypes\Schema\NodeTypeName;
-use Neos\Api\Infrastructure\I18n\Label;
+use Neos\Api\Utility\I18n\Label;
 use Neos\ContentRepository\Core\NodeType\NodeType;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Tests\Functional\Infrastructure\Http;
+namespace Neos\Api\Tests\Functional\Http;
 
 use Neos\Api\Tests\Functional\Endpoint\EndpointTestCase;
 use Neos\Neos\Domain\Service\UserService;

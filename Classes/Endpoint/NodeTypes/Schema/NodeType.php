@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\NodeTypes\Schema;
 
-use Neos\Api\Infrastructure\I18n\Label;
+use Neos\Api\Utility\I18n\Label;
 use Neos\ContentRepository\Core;
 use Neos\JsonSchema\AnyOfSchema;
 use Neos\JsonSchema\BooleanSchema;

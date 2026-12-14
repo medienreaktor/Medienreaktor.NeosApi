@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Tests\Functional\Infrastructure\I18n;
+namespace Neos\Api\Tests\Functional\Utility\I18n;
 
-use Neos\Api\Infrastructure\I18n\Label;
-use Neos\Api\Infrastructure\I18n\LabelTranslator;
+use Neos\Api\Utility\I18n\Label;
+use Neos\Api\Utility\I18n\LabelTranslator;
 use Neos\Flow\Tests\FunctionalTestCase;
 use PHPUnit\Framework\Attributes\Test;
 

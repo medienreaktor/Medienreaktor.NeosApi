@@ -18,7 +18,7 @@ use Neos\Api\Endpoint\Assets\Response\AssetUsageListingResponse;
 use Neos\Api\Endpoint\Assets\Response\AssetVariantListingResponse;
 use Neos\Api\Endpoint\AssetTags;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
-use Neos\Api\Infrastructure\Http\MultipartForm;
+use Neos\Api\Http\MultipartForm;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\Limit;

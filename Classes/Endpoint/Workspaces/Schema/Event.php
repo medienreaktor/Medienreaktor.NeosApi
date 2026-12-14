@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Workspaces\Schema;
 
-use Neos\Api\Infrastructure\Json\JsonValues;
+use Neos\Api\Utility\Json\JsonValues;
 use Neos\EventStore\Model\EventEnvelope;
 use Neos\JsonSchema\IntegerSchema;
 use Neos\JsonSchema\Nullable;

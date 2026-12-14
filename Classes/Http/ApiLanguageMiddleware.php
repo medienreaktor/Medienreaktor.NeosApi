@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Infrastructure\Http;
+namespace Neos\Api\Http;
 
-use Neos\Api\Infrastructure\I18n\LabelTranslator;
+use Neos\Api\Utility\I18n\LabelTranslator;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
