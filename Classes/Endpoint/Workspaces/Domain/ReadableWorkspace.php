@@ -6,6 +6,7 @@ namespace Neos\Api\Endpoint\Workspaces\Domain;
 
 use Neos\ContentRepository\Core\ContentRepository;
 use Neos\ContentRepository\Core\Feature\Security\Exception\AccessDenied;
+use Neos\ContentRepository\Core\NodeType\NodeTypeName;
 use Neos\ContentRepository\Core\Projection\ContentGraph\ContentGraphInterface;
 use Neos\ContentRepository\Core\SharedModel;
 use Neos\Flow\Annotations as Flow;
@@ -86,6 +87,18 @@ final class ReadableWorkspace
             }
         }
         return $this->baseContentGraph;
+    }
+
+    /**
+     * Whether the node aggregate exists in the workspace, is of the node type (or inherits from it), and the account may
+     * read it
+     */
+    public function hasReadableNodeAggregateOfType(SharedModel\Node\NodeAggregateId $nodeAggregateId, NodeTypeName $nodeTypeName): bool
+    {
+        $nodeAggregate = $this->contentGraph->findNodeAggregateById($nodeAggregateId);
+        return $nodeAggregate !== null
+            && $this->contentRepository->getNodeTypeManager()->getNodeType($nodeAggregate->nodeTypeName)?->isOfType($nodeTypeName) === true
+            && $this->mayReadNodeAggregate($nodeAggregateId);
     }
 
     /**

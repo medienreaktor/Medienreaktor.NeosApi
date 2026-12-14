@@ -10,7 +10,7 @@ use Neos\Api\Endpoint\Nodes\Domain\NodeQuery;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeTypeCriteria;
 use Neos\Api\Endpoint\Workspaces\Domain\ChangeDiffer;
-use Neos\Api\Endpoint\Workspaces\Domain\ChangeLocator;
+use Neos\Api\Endpoint\Workspaces\Domain\ChangePublisher;
 use Neos\Api\Endpoint\Workspaces\Domain\ChangeQuery;
 use Neos\Api\Endpoint\Workspaces\Domain\EventDiffer;
 use Neos\Api\Endpoint\Workspaces\Domain\EventQuery;
@@ -41,7 +41,6 @@ use Neos\Api\Shared\Response\ForbiddenResponse;
 use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Api\Shared\Response\ServerErrorResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
-use Neos\ContentRepository\Core\ContentRepository;
 use Neos\ContentRepository\Core\DimensionSpace\OriginDimensionSpacePoint;
 use Neos\ContentRepository\Core\Feature\Security\Exception\AccessDenied;
 use Neos\ContentRepository\Core\Feature\WorkspaceCommandSkipped;
@@ -49,11 +48,8 @@ use Neos\ContentRepository\Core\Feature\WorkspaceCreation\Exception\BaseWorkspac
 use Neos\ContentRepository\Core\Feature\WorkspaceCreation\Exception\WorkspaceAlreadyExists;
 use Neos\ContentRepository\Core\Feature\WorkspaceModification\Exception\BaseWorkspaceEqualsWorkspaceException;
 use Neos\ContentRepository\Core\Feature\WorkspaceModification\Exception\CircularRelationBetweenWorkspacesException;
-use Neos\ContentRepository\Core\Feature\WorkspacePublication\Command\DiscardIndividualNodesFromWorkspace;
-use Neos\ContentRepository\Core\Feature\WorkspacePublication\Command\PublishIndividualNodesFromWorkspace;
 use Neos\ContentRepository\Core\Feature\WorkspaceRebase\Exception\PartialWorkspaceRebaseFailed;
 use Neos\ContentRepository\Core\Feature\WorkspaceRebase\Exception\WorkspaceRebaseFailed;
-use Neos\ContentRepository\Core\NodeType\NodeTypeName;
 use Neos\ContentRepository\Core\SharedModel;
 use Neos\ContentRepository\Core\SharedModel\Exception\NodeAggregateCurrentlyDoesNotExist;
 use Neos\ContentRepository\Core\SharedModel\Exception\WorkspaceContainsPublishableChanges;
@@ -68,7 +64,6 @@ use Neos\Neos\Domain\Service\NodeTypeNameFactory;
 use Neos\Neos\Domain\Service\UserService;
 use Neos\Neos\Domain\Service\WorkspacePublishingService;
 use Neos\Neos\Domain\Service\WorkspaceService;
-use Neos\Neos\Domain\SubtreeTagging\SoftRemoval\SoftRemovalGarbageCollector;
 use Neos\Neos\Fusion\Cache\CacheFlushingStrategy;
 use Neos\Neos\Fusion\Cache\ContentCacheFlusher;
 use Neos\Neos\Fusion\Cache\FlushWorkspaceRequest;
@@ -90,15 +85,9 @@ final readonly class Workspaces
     private int $maxEventsRead;
 
     /**
-     * How many events before a page its diffs replay (Neos.Api.workspaceEvents.diffLookback), see EventDiffer
+     * How many events before an event getWorkspaceEventDiff replays (Neos.Api.workspaceEvents.diffLookback), see EventDiffer
      */
     private int $eventDiffLookback;
-
-    /**
-     * How long Neos keeps soft removed nodes (Neos.Neos.softRemoval.garbageCollectionGracePeriod), as its
-     * WorkspacePublishingService does after publishing or discarding
-     */
-    private ?\DateInterval $garbageCollectionGracePeriod;
 
     public function __construct(
         private ContentRepositoryRegistry $contentRepositoryRegistry,
@@ -110,15 +99,12 @@ final readonly class Workspaces
         private ContentCacheFlusher $contentCacheFlusher,
         private ChangeDiffer $changeDiffer,
         private WorkspaceRoleSubjects $workspaceRoleSubjects,
-        private SoftRemovalGarbageCollector $softRemovalGarbageCollector,
+        private ChangePublisher $changePublisher,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.maxRead')]
         ?int $maxEventsRead = null,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.diffLookback')]
         ?int $eventDiffLookback = null,
-        #[Flow\InjectConfiguration(path: 'softRemoval.garbageCollectionGracePeriod', package: 'Neos.Neos')]
-        ?string $garbageCollectionGracePeriod = null,
     ) {
-        $this->garbageCollectionGracePeriod = $garbageCollectionGracePeriod ? new \DateInterval($garbageCollectionGracePeriod) : null;
         $this->maxEventsRead = $maxEventsRead ?? EventQuery::DEFAULT_MAX_READ;
         $this->eventDiffLookback = max(0, $eventDiffLookback ?? EventDiffer::DEFAULT_LOOKBACK);
     }
@@ -193,12 +179,12 @@ final readonly class Workspaces
             return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         }
         try {
-            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+            // the content repository's own check, as for the other operations
+            $contentRepository->getContentGraph($found->workspaceName);
         } catch (AccessDenied) {
             return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         }
-        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
-        return $this->workspaceOf($workspace);
+        return Schema\Workspace::from($found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions);
     }
 
     #[Operation(
@@ -249,7 +235,10 @@ final readonly class Workspaces
         }
         // in the body, not the path: a base the account may not read is unprocessable, as an unknown one
         $baseWorkspaceName = $newWorkspace->baseWorkspaceName();
-        if (!$this->isReadable($contentRepository, $baseWorkspaceName)) {
+        if (
+            $contentRepository->findWorkspaceByName($baseWorkspaceName->toWorkspaceName()) === null
+            || !$this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $baseWorkspaceName->toWorkspaceName(), $this->securityContext->getRoles(), $user->getId())->read
+        ) {
             return UnprocessableContentResponse::because(sprintf('There is no workspace %s the account may read in the content repository %s', $baseWorkspaceName->value, $contentRepositoryId->value));
         }
         if ($classification === Schema\WorkspaceClassification::PERSONAL) {
@@ -385,7 +374,7 @@ final readonly class Workspaces
             // the service checks Flow's security context, which may know other roles than the token's account
             return ForbiddenResponse::because(sprintf('You may not manage the workspace %s', $workspaceName->value));
         }
-        return $this->workspaceOf($workspace);
+        return Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions);
     }
 
     #[Operation(
@@ -441,7 +430,22 @@ final readonly class Workspaces
         }
         $dependants = $workspace->contentRepository->findWorkspaces()->getDependantWorkspaces($workspaceName);
         if (!$dependants->isEmpty()) {
-            return ConflictResponse::because(sprintf('The workspace %s can\'t be deleted, other workspaces are based on it: %s', $workspaceName->value, $this->namesOf($contentRepositoryId, $dependants)));
+            // the names of the ones the account may read, the others only counted, so they can't be probed
+            $names = [];
+            $others = 0;
+            $userId = $this->userService->getCurrentUser()?->getId();
+            foreach ($dependants as $dependant) {
+                if ($this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepositoryId, $dependant->workspaceName, $roles, $userId)->read) {
+                    $names[] = $dependant->workspaceName->value;
+                } else {
+                    $others++;
+                }
+            }
+            sort($names);
+            if ($others > 0) {
+                $names[] = sprintf('%d other%s the account may not read', $others, $others === 1 ? '' : 's');
+            }
+            return ConflictResponse::because(sprintf('The workspace %s can\'t be deleted, other workspaces are based on it: %s', $workspaceName->value, implode(', ', $names)));
         }
         // the content repository's own check before publishing or discarding, the count of the changes is @internal
         if ($workspace->workspace->hasPublishableChanges() && !$force) {
@@ -455,38 +459,6 @@ final readonly class Workspaces
             return ForbiddenResponse::because(sprintf('You may not delete the workspace %s', $workspaceName->value));
         }
         return null;
-    }
-
-    /**
-     * The names of the workspaces the account may read, the others only counted, so they can't be probed
-     */
-    private function namesOf(SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId, SharedModel\Workspace\Workspaces $workspaces): string
-    {
-        $roles = $this->securityContext->getRoles();
-        $userId = $this->userService->getCurrentUser()?->getId();
-        $names = [];
-        $others = 0;
-        foreach ($workspaces as $workspace) {
-            if ($this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepositoryId, $workspace->workspaceName, $roles, $userId)->read) {
-                $names[] = $workspace->workspaceName->value;
-            } else {
-                $others++;
-            }
-        }
-        sort($names);
-        if ($others > 0) {
-            $names[] = sprintf('%d other%s the account may not read', $others, $others === 1 ? '' : 's');
-        }
-        return implode(', ', $names);
-    }
-
-    /**
-     * Whether the workspace (one a request body names, so a 422 if not) exists and the token's account may read it
-     */
-    private function isReadable(ContentRepository $contentRepository, Schema\WorkspaceName $workspaceName): bool
-    {
-        return $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName()) !== null
-            && $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $workspaceName->toWorkspaceName(), $this->securityContext->getRoles(), $this->userService->getCurrentUser()?->getId())->read;
     }
 
     #[Operation(
@@ -535,18 +507,21 @@ final readonly class Workspaces
             return ForbiddenResponse::because(sprintf('You may not manage the workspace %s', $workspaceName->value));
         }
         // the body names it, so it's a 422, not the 404 of the path
-        if (!$this->isReadable($contentRepository, $change->baseWorkspaceName)) {
+        if (
+            $contentRepository->findWorkspaceByName($change->baseWorkspaceName->toWorkspaceName()) === null
+            || !$this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $change->baseWorkspaceName->toWorkspaceName(), $roles, $this->userService->getCurrentUser()?->getId())->read
+        ) {
             return UnprocessableContentResponse::because(sprintf('There is no workspace %s in the content repository %s to base the workspace on', $change->baseWorkspaceName->value, $contentRepositoryId->value));
         }
         // the content repository would skip the command
         if ($workspace->workspace->baseWorkspaceName->equals($change->baseWorkspaceName->toWorkspaceName())) {
-            return $this->workspaceOf($workspace);
+            return Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions);
         }
         try {
             $this->workspacePublishingService->changeBaseWorkspace($workspace->contentRepository->id, $workspace->workspace->workspaceName, $change->baseWorkspaceName->toWorkspaceName());
         } catch (WorkspaceCommandSkipped) {
             // the base was changed to it meanwhile
-            return $this->workspaceOf($workspace);
+            return Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions);
         } catch (AccessDenied) {
             return ForbiddenResponse::because(sprintf('You may not change the base of the workspace %s to %s', $workspaceName->value, $change->baseWorkspaceName->value));
         } catch (WorkspaceContainsPublishableChanges) {
@@ -561,7 +536,7 @@ final readonly class Workspaces
             FlushWorkspaceRequest::create($workspace->contentRepository->id, $workspace->workspace->workspaceName),
             CacheFlushingStrategy::IMMEDIATE,
         );
-        return $this->workspaceOf($workspace);
+        return Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions);
     }
 
     #[Operation(
@@ -614,12 +589,44 @@ final readonly class Workspaces
         if (!$this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $workspace->workspace->baseWorkspaceName, $roles, $this->userService->getCurrentUser()?->getId())->write) {
             return ForbiddenResponse::because(sprintf('You may not publish to the base workspace %s', $baseWorkspaceName));
         }
-        $scope = $this->changeScopeOf($workspace, $selection->siteAggregateId, $selection->documentAggregateIds);
-        if ($scope instanceof UnprocessableContentResponse) {
-            return $scope;
+        if ($selection->siteAggregateId !== null && $selection->documentAggregateIds !== null) {
+            return UnprocessableContentResponse::because('Give siteAggregateId or documentAggregateIds, not both');
         }
-        $published = $this->publishOrDiscard($workspace, $scope, true);
-        return is_int($published) ? new Schema\PublishingResult($published, $this->workspaceOf($workspace)) : $published;
+        // a removed node is still in the workspace (tagged), so its removal can be published
+        $siteId = $selection->siteAggregateId?->toNodeAggregateId();
+        if ($siteId !== null && !$workspace->hasReadableNodeAggregateOfType($siteId, NodeTypeNameFactory::forSite())) {
+            return UnprocessableContentResponse::because(sprintf('There is no site %s in the workspace %s', $siteId->value, $workspaceName->value));
+        }
+        $documentIds = null;
+        if ($selection->documentAggregateIds !== null) {
+            if ($selection->documentAggregateIds->documentAggregateIds === []) {
+                return UnprocessableContentResponse::because('documentAggregateIds needs at least one document, leave it out for all changes');
+            }
+            $documentIds = [];
+            foreach ($selection->documentAggregateIds as $documentAggregateId) {
+                $documentId = $documentAggregateId->toNodeAggregateId();
+                if (!$workspace->hasReadableNodeAggregateOfType($documentId, NodeTypeNameFactory::forDocument())) {
+                    return UnprocessableContentResponse::because(sprintf('There is no document %s in the workspace %s', $documentId->value, $workspaceName->value));
+                }
+                // each once, in the order given
+                $documentIds[$documentId->value] = $documentId;
+            }
+            $documentIds = array_values($documentIds);
+        }
+        try {
+            $published = $this->changePublisher->publish($workspace, $siteId, $documentIds);
+        } catch (AccessDenied) {
+            // Neos checks the base workspace as well
+            return ForbiddenResponse::because(sprintf('You may not publish the workspace %s to %s', $workspaceName->value, $baseWorkspaceName));
+        } catch (PartialWorkspaceRebaseFailed $exception) {
+            return WorkspaceConflictResponse::from($exception, $workspace, sprintf('The selected changes of the workspace %s can\'t be published without others they depend on, publish more of them or all', $workspaceName->value));
+        } catch (WorkspaceRebaseFailed $exception) {
+            return WorkspaceConflictResponse::from($exception, $workspace, sprintf('The changes of the workspace %s conflict with its base workspace %s, which changed meanwhile', $workspaceName->value, $baseWorkspaceName));
+        } catch (NodeAggregateCurrentlyDoesNotExist) {
+            // checked before, removed meanwhile
+            return WorkspaceConflictResponse::removedMeanwhile(sprintf('A selected site or document was removed from the workspace %s meanwhile', $workspaceName->value));
+        }
+        return new Schema\PublishingResult($published, Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions));
     }
 
     #[Operation(
@@ -667,156 +674,43 @@ final readonly class Workspaces
         if (!$workspace->permissions->write) {
             return ForbiddenResponse::because(sprintf('You may not discard the changes of the workspace %s', $workspaceName->value));
         }
-        $scope = $this->changeScopeOf($workspace, $selection->siteAggregateId, $selection->documentAggregateIds);
-        if ($scope instanceof UnprocessableContentResponse) {
-            return $scope;
-        }
-        $discarded = $this->publishOrDiscard($workspace, $scope, false);
-        return is_int($discarded) ? new Schema\DiscardingResult($discarded, $this->workspaceOf($workspace)) : $discarded;
-    }
-
-    /**
-     * Publishes or discards the changes of the scope (changeScopeOf()) and counts them as Neos does. The changes of
-     * selected documents go in one command, as Neos' WorkspacePublishingService has one per document only: published
-     * one by one, a document whose changes depend on another selected one's (moved before a page moved as well, into
-     * a new page published later, out of a page removed earlier) failed, and left the documents before it published
-     *
-     * @param SharedModel\Node\NodeAggregateId|list<SharedModel\Node\NodeAggregateId>|null $scope
-     */
-    private function publishOrDiscard(ReadableWorkspace $workspace, SharedModel\Node\NodeAggregateId|array|null $scope, bool $publish): int|ForbiddenResponse|WorkspaceConflictResponse
-    {
-        $crId = $workspace->contentRepository->id;
-        $name = $workspace->workspace->workspaceName;
-        $baseName = $workspace->workspace->baseWorkspaceName?->value;
-        $service = $this->workspacePublishingService;
-        try {
-            if ($scope === null) {
-                $count = self::countUnlessSkipped(fn () => $publish
-                    ? $service->publishWorkspace($crId, $name)->numberOfPublishedChanges
-                    : $service->discardAllWorkspaceChanges($crId, $name)->numberOfDiscardedChanges);
-            } elseif ($scope instanceof SharedModel\Node\NodeAggregateId) {
-                $count = self::countUnlessSkipped(fn () => $publish
-                    ? $service->publishChangesInSite($crId, $name, $scope)->numberOfPublishedChanges
-                    : $service->discardChangesInSite($crId, $name, $scope)->numberOfDiscardedChanges);
-            } else {
-                $count = $this->publishOrDiscardDocuments($workspace, $scope, $publish);
-            }
-        } catch (AccessDenied) {
-            // Neos checks with Flow's security context, which may know other roles than the token's account
-            return ForbiddenResponse::because($publish
-                ? sprintf('You may not publish the workspace %s to %s', $name->value, $baseName)
-                : sprintf('You may not discard the changes of the workspace %s', $name->value));
-        } catch (WorkspaceRebaseFailed | PartialWorkspaceRebaseFailed $exception) {
-            $detail = match (true) {
-                $publish && $exception instanceof PartialWorkspaceRebaseFailed => sprintf('The selected changes of the workspace %s can\'t be published without others they depend on, publish more of them or all', $name->value),
-                $publish => sprintf('The changes of the workspace %s conflict with its base workspace %s, which changed meanwhile', $name->value, $baseName),
-                $exception instanceof PartialWorkspaceRebaseFailed => sprintf('The other changes of the workspace %s depend on the ones to discard, discard more of them or all', $name->value),
-                default => sprintf('The changes of the workspace %s to keep conflict with its base workspace %s, which changed meanwhile', $name->value, $baseName),
-            };
-            return WorkspaceConflictResponse::from($exception, $workspace, $detail);
-        } catch (NodeAggregateCurrentlyDoesNotExist) {
-            // checked before, removed meanwhile
-            return WorkspaceConflictResponse::removedMeanwhile(sprintf('A selected site or document was removed from the workspace %s meanwhile', $name->value));
-        }
-        return $count;
-    }
-
-    /**
-     * Publishes or discards the changes of the documents (each with its content, not its child documents, the
-     * changes listChanges gives these documentAggregateIds) in one command, in the order they were made, and counts
-     * their nodes as Neos does. 0 without any: Neos' command needs at least one node
-     *
-     * @param list<SharedModel\Node\NodeAggregateId> $documentIds
-     */
-    private function publishOrDiscardDocuments(ReadableWorkspace $workspace, array $documentIds, bool $publish): int
-    {
-        $name = $workspace->workspace->workspaceName;
-        $selected = [];
-        foreach ($documentIds as $documentId) {
-            $selected[$documentId->value] = true;
-        }
-        $locator = new ChangeLocator($workspace);
-        $nodeIds = [];
-        foreach ($this->workspacePublishingService->pendingWorkspaceChanges($workspace->contentRepository->id, $name) as $change) {
-            $documentId = $locator->locate($change->nodeAggregateId, $change->originDimensionSpacePoint)['document'];
-            if ($documentId !== null && isset($selected[$documentId->value])) {
-                $nodeIds[] = $change->nodeAggregateId;
-            }
-        }
-        $nodeIds = SharedModel\Node\NodeAggregateIds::create(...$nodeIds);
-        if ($nodeIds->count() === 0) {
-            return 0;
-        }
-        return self::countUnlessSkipped(function () use ($workspace, $name, $nodeIds, $publish): int {
-            $workspace->contentRepository->handle($publish
-                ? PublishIndividualNodesFromWorkspace::create($name, $nodeIds)
-                : DiscardIndividualNodesFromWorkspace::create($name, $nodeIds));
-            $this->softRemovalGarbageCollector->run($workspace->contentRepository->id, $this->garbageCollectionGracePeriod);
-            return $nodeIds->count();
-        });
-    }
-
-    /**
-     * The changes a publish or discard is about: null for all of them, a site, or documents (each once, in the order
-     * given), each one a node of that type in the workspace the account may read, else a 422. A removed node is still
-     * in the workspace (tagged), so its removal can be published or discarded
-     *
-     * @return SharedModel\Node\NodeAggregateId|list<SharedModel\Node\NodeAggregateId>|UnprocessableContentResponse|null
-     */
-    private function changeScopeOf(ReadableWorkspace $workspace, ?Nodes\Schema\NodeAggregateId $siteAggregateId, ?Schema\DocumentAggregateIdList $documentAggregateIds): SharedModel\Node\NodeAggregateId|array|UnprocessableContentResponse|null
-    {
-        if ($siteAggregateId !== null && $documentAggregateIds !== null) {
+        if ($selection->siteAggregateId !== null && $selection->documentAggregateIds !== null) {
             return UnprocessableContentResponse::because('Give siteAggregateId or documentAggregateIds, not both');
         }
-        $workspaceName = $workspace->workspace->workspaceName->value;
-        if ($siteAggregateId !== null) {
-            $siteId = $siteAggregateId->toNodeAggregateId();
-            if (!$this->isReadableNodeOfType($workspace, $siteId, NodeTypeNameFactory::forSite())) {
-                return UnprocessableContentResponse::because(sprintf('There is no site %s in the workspace %s', $siteId->value, $workspaceName));
+        // a removed node is still in the workspace (tagged), so its removal can be discarded
+        $siteId = $selection->siteAggregateId?->toNodeAggregateId();
+        if ($siteId !== null && !$workspace->hasReadableNodeAggregateOfType($siteId, NodeTypeNameFactory::forSite())) {
+            return UnprocessableContentResponse::because(sprintf('There is no site %s in the workspace %s', $siteId->value, $workspaceName->value));
+        }
+        $documentIds = null;
+        if ($selection->documentAggregateIds !== null) {
+            if ($selection->documentAggregateIds->documentAggregateIds === []) {
+                return UnprocessableContentResponse::because('documentAggregateIds needs at least one document, leave it out for all changes');
             }
-            return $siteId;
-        }
-        if ($documentAggregateIds === null) {
-            return null;
-        }
-        if ($documentAggregateIds->documentAggregateIds === []) {
-            return UnprocessableContentResponse::because('documentAggregateIds needs at least one document, leave it out for all changes');
-        }
-        $documentIds = [];
-        foreach ($documentAggregateIds as $documentAggregateId) {
-            $documentId = $documentAggregateId->toNodeAggregateId();
-            if (!$this->isReadableNodeOfType($workspace, $documentId, NodeTypeNameFactory::forDocument())) {
-                return UnprocessableContentResponse::because(sprintf('There is no document %s in the workspace %s', $documentId->value, $workspaceName));
+            $documentIds = [];
+            foreach ($selection->documentAggregateIds as $documentAggregateId) {
+                $documentId = $documentAggregateId->toNodeAggregateId();
+                if (!$workspace->hasReadableNodeAggregateOfType($documentId, NodeTypeNameFactory::forDocument())) {
+                    return UnprocessableContentResponse::because(sprintf('There is no document %s in the workspace %s', $documentId->value, $workspaceName->value));
+                }
+                // each once, in the order given
+                $documentIds[$documentId->value] = $documentId;
             }
-            $documentIds[$documentId->value] = $documentId;
+            $documentIds = array_values($documentIds);
         }
-        return array_values($documentIds);
-    }
-
-    /**
-     * Whether the node aggregate exists in the workspace, is of the type, and the account may read it
-     */
-    private function isReadableNodeOfType(ReadableWorkspace $workspace, SharedModel\Node\NodeAggregateId $nodeAggregateId, NodeTypeName $nodeTypeName): bool
-    {
-        $nodeAggregate = $workspace->contentRepository->getContentGraph($workspace->workspace->workspaceName)->findNodeAggregateById($nodeAggregateId);
-        return $nodeAggregate !== null
-            && $workspace->contentRepository->getNodeTypeManager()->getNodeType($nodeAggregate->nodeTypeName)?->isOfType($nodeTypeName) === true
-            && $workspace->mayReadNodeAggregate($nodeAggregateId);
-    }
-
-    /**
-     * The changes a publish or discard counted, 0 if the content repository skipped it as there were none (in the
-     * selection)
-     *
-     * @param \Closure(): int $publishOrDiscard
-     */
-    private static function countUnlessSkipped(\Closure $publishOrDiscard): int
-    {
         try {
-            return $publishOrDiscard();
-        } catch (WorkspaceCommandSkipped) {
-            return 0;
+            $discarded = $this->changePublisher->discard($workspace, $siteId, $documentIds);
+        } catch (AccessDenied) {
+            return ForbiddenResponse::because(sprintf('You may not discard the changes of the workspace %s', $workspaceName->value));
+        } catch (PartialWorkspaceRebaseFailed $exception) {
+            return WorkspaceConflictResponse::from($exception, $workspace, sprintf('The other changes of the workspace %s depend on the ones to discard, discard more of them or all', $workspaceName->value));
+        } catch (WorkspaceRebaseFailed $exception) {
+            return WorkspaceConflictResponse::from($exception, $workspace, sprintf('The changes of the workspace %s to keep conflict with its base workspace %s, which changed meanwhile', $workspaceName->value, $found->baseWorkspaceName?->value));
+        } catch (NodeAggregateCurrentlyDoesNotExist) {
+            // checked before, removed meanwhile
+            return WorkspaceConflictResponse::removedMeanwhile(sprintf('A selected site or document was removed from the workspace %s meanwhile', $workspaceName->value));
         }
+        return new Schema\DiscardingResult($discarded, Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions));
     }
 
     #[Operation(
@@ -869,7 +763,7 @@ final readonly class Workspaces
             $this->workspacePublishingService->rebaseWorkspace($workspace->contentRepository->id, $workspace->workspace->workspaceName, $strategy->toRebaseErrorHandlingStrategy());
         } catch (WorkspaceCommandSkipped) {
             // up to date already, only fail skips it: force rebases anyway
-            return $this->workspaceOf($workspace);
+            return Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions);
         } catch (AccessDenied) {
             // the content repository checks Flow's security context, which may know other roles than the token's account
             return ForbiddenResponse::because(sprintf('You may not write to the workspace %s', $workspaceName->value));
@@ -877,7 +771,7 @@ final readonly class Workspaces
             // nothing changed, the workspace has its content stream still
             return WorkspaceConflictResponse::from($exception, $workspace, sprintf('The changes of the workspace %s conflict with its base workspace %s, nothing was rebased. Rebase with strategy force to drop the conflicting changes and keep the others.', $workspaceName->value, $workspace->workspace->baseWorkspaceName->value));
         }
-        return $this->workspaceOf($workspace);
+        return Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions);
     }
 
     #[Operation(
@@ -981,11 +875,18 @@ final readonly class Workspaces
                 : sprintf('There is no Flow role %s', $subjectId->value));
         }
         $role = $assignment->role->toWorkspaceRole();
-        $existing = $this->roleAssignmentOf($crId, $name, $roleSubject);
+        $existing = null;
+        foreach ($this->workspaceService->getWorkspaceRoleAssignments($crId, $name) as $assignment) {
+            if ($assignment->subject->equals($roleSubject)) {
+                $existing = $assignment;
+                break;
+            }
+        }
         if ($existing?->role === $role) {
             return Schema\WorkspaceRoleAssignment::from($existing);
         }
-        if ($existing !== null && !$role->isAtLeast($existing->role) && $this->isCallersUser($roleSubject)) {
+        $currentUser = $this->userService->getCurrentUser();
+        if ($existing !== null && !$role->isAtLeast($existing->role) && $currentUser !== null && $roleSubject->equals(Model\WorkspaceRoleSubject::createForUser($currentUser->getId()))) {
             return UnprocessableContentResponse::because('You can\'t lower your own role in the workspace, ask another manager');
         }
         $newAssignment = Model\WorkspaceRoleAssignment::create($roleSubject, $role);
@@ -1001,7 +902,13 @@ final readonly class Workspaces
             } catch (AccessDenied | \RuntimeException $exception) {
                 // two calls, not atomic: the subject gets its previous role back
                 if ($existing !== null) {
-                    $restored = $this->reassign($crId, $name, $existing);
+                    try {
+                        $this->workspaceService->assignWorkspaceRole($crId, $name, $existing);
+                        $restored = true;
+                    } catch (AccessDenied | \RuntimeException) {
+                        // another request assigned one meanwhile
+                        $restored = false;
+                    }
                 }
                 throw $exception;
             }
@@ -1069,10 +976,18 @@ final readonly class Workspaces
         $crId = $workspace->contentRepository->id;
         $name = $workspace->workspace->workspaceName;
         $roleSubject = $this->workspaceRoleSubjects->subjectOf($subjectType, $subjectId);
-        if ($roleSubject === null || $this->roleAssignmentOf($crId, $name, $roleSubject) === null) {
+        if ($roleSubject === null) {
             return NotFoundResponse::because(sprintf('The %s %s has no role in the workspace %s', $subjectType->value, $subjectId->value, $workspaceName->value));
         }
-        if ($this->isCallersUser($roleSubject)) {
+        $assigned = false;
+        foreach ($this->workspaceService->getWorkspaceRoleAssignments($crId, $name) as $assignment) {
+            $assigned = $assigned || $assignment->subject->equals($roleSubject);
+        }
+        if (!$assigned) {
+            return NotFoundResponse::because(sprintf('The %s %s has no role in the workspace %s', $subjectType->value, $subjectId->value, $workspaceName->value));
+        }
+        $currentUser = $this->userService->getCurrentUser();
+        if ($currentUser !== null && $roleSubject->equals(Model\WorkspaceRoleSubject::createForUser($currentUser->getId()))) {
             return UnprocessableContentResponse::because('You can\'t remove your own role in the workspace, ask another manager');
         }
         try {
@@ -1087,35 +1002,6 @@ final readonly class Workspaces
             throw $exception;
         }
         return null;
-    }
-
-    /**
-     * Assigns the role again, whether that worked: not if another request assigned one meanwhile
-     */
-    private function reassign(SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId, SharedModel\Workspace\WorkspaceName $workspaceName, Model\WorkspaceRoleAssignment $assignment): bool
-    {
-        try {
-            $this->workspaceService->assignWorkspaceRole($contentRepositoryId, $workspaceName, $assignment);
-            return true;
-        } catch (AccessDenied | \RuntimeException) {
-            return false;
-        }
-    }
-
-    private function roleAssignmentOf(SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId, SharedModel\Workspace\WorkspaceName $workspaceName, Model\WorkspaceRoleSubject $subject): ?Model\WorkspaceRoleAssignment
-    {
-        foreach ($this->workspaceService->getWorkspaceRoleAssignments($contentRepositoryId, $workspaceName) as $assignment) {
-            if ($assignment->subject->equals($subject)) {
-                return $assignment;
-            }
-        }
-        return null;
-    }
-
-    private function isCallersUser(Model\WorkspaceRoleSubject $subject): bool
-    {
-        $user = $this->userService->getCurrentUser();
-        return $user !== null && $subject->equals(Model\WorkspaceRoleSubject::createForUser($user->getId()));
     }
 
     #[Operation(
@@ -1373,20 +1259,5 @@ final readonly class Workspaces
             return NotFoundResponse::because(sprintf('There is no event %d in the current content stream of the workspace %s', $sequenceNumber->value, $workspaceName->value));
         }
         return new EventDiffer($workspace, $this->eventDiffLookback)->diffEvent($contentStream, $event);
-    }
-
-    /**
-     * The workspace as it is now (re-read, so it reflects a change made in this request), with its metadata and the
-     * account's permissions
-     */
-    private function workspaceOf(ReadableWorkspace $workspace): Schema\Workspace
-    {
-        $contentRepositoryId = $workspace->contentRepository->id;
-        $workspaceName = $workspace->workspace->workspaceName;
-        return Schema\Workspace::from(
-            $workspace->contentRepository->findWorkspaceByName($workspaceName) ?? $workspace->workspace,
-            $this->workspaceService->getWorkspaceMetadata($contentRepositoryId, $workspaceName),
-            $workspace->permissions,
-        );
     }
 }
