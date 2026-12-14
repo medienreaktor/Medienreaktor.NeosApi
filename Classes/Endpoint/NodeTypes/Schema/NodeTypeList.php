@@ -25,6 +25,14 @@ final readonly class NodeTypeList implements ProvidesSchema, \IteratorAggregate
         $this->nodeTypes = array_values($nodeTypes);
     }
 
+    /**
+     * @param iterable<NodeType> $nodeTypes
+     */
+    public static function from(iterable $nodeTypes): self
+    {
+        return new self(...$nodeTypes);
+    }
+
     public static function schema(): Schema
     {
         static $schema = null;

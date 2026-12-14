@@ -7,6 +7,7 @@ namespace Neos\Api\Endpoint\NodeTypes\Schema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
+use Neos\Utility\PositionalArraySorter;
 
 /**
  * The groups of node types, in the order of their positions
@@ -23,6 +24,18 @@ final readonly class NodeTypeGroupList implements ProvidesSchema, \IteratorAggre
     public function __construct(NodeTypeGroup ...$groups)
     {
         $this->groups = array_values($groups);
+    }
+
+    /**
+     * @param array<mixed> $groups the Neos.Neos.nodeTypes.groups settings, groups set to null are left out
+     */
+    public static function from(array $groups): self
+    {
+        $items = [];
+        foreach ((new PositionalArraySorter(array_filter($groups, is_array(...))))->toArray() as $name => $configuration) {
+            $items[] = NodeTypeGroup::from((string)$name, $configuration);
+        }
+        return new self(...$items);
     }
 
     public static function schema(): Schema
