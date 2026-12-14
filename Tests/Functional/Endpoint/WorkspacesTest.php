@@ -271,7 +271,7 @@ class WorkspacesTest extends EndpointTestCase
         $operation = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces']['post'];
         self::assertSame('createWorkspace', $operation['operationId']);
         self::assertSame(['Workspaces'], $operation['tags']);
-        self::assertSame(['201', '400', '401', '403', '404', '409', '422'], array_map('strval', array_keys($operation['responses'])));
+        self::assertSame(['201', '400', '401', '403', '404', '409', '422', '500'], array_map('strval', array_keys($operation['responses'])));
         self::assertArrayHasKey('Location', $operation['responses']['201']['headers']);
     }
 

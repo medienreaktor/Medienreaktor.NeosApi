@@ -15,7 +15,6 @@ use Neos\Api\Endpoint\Workspaces\Domain\EventDiffer;
 use Neos\Api\Endpoint\Workspaces\Domain\EventQuery;
 use Neos\Api\Endpoint\Workspaces\Domain\IncludedNodes;
 use Neos\Api\Endpoint\Workspaces\Domain\ReadableWorkspace;
-use Neos\Api\Endpoint\Workspaces\Domain\WorkspaceResolver;
 use Neos\Api\Endpoint\Workspaces\Domain\WorkspaceRoleSubjects;
 use Neos\Api\Endpoint\Workspaces\Parameter\ChangeTypes;
 use Neos\Api\Endpoint\Workspaces\Parameter\EventTypes;
@@ -29,12 +28,10 @@ use Neos\Api\Endpoint\Workspaces\RequestBody\WorkspaceRoleAssign;
 use Neos\Api\Endpoint\Workspaces\RequestBody\WorkspaceUpdate;
 use Neos\Api\Endpoint\Workspaces\Response\WorkspaceConflictResponse;
 use Neos\Api\Endpoint\Workspaces\Response\WorkspaceCreatedResponse;
-use Neos\Api\Infrastructure\ContentRepository\ContentRepositoryFinder;
 use Neos\Api\Infrastructure\ContentRepository\ContentStreamEvents;
 use Neos\Api\Infrastructure\ContentRepository\ContentStreamEventsFactory;
 use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Security\ApiAuthContextProvider;
-use Neos\Api\Security\ApiCaller;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\IncludePaths;
 use Neos\Api\Shared\Parameter\Limit;
@@ -44,6 +41,7 @@ use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\Api\Shared\Response\ConflictResponse;
 use Neos\Api\Shared\Response\ForbiddenResponse;
 use Neos\Api\Shared\Response\NotFoundResponse;
+use Neos\Api\Shared\Response\ServerErrorResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\ContentRepository\Core\ContentRepository;
 use Neos\ContentRepository\Core\Feature\Security\Exception\AccessDenied;
@@ -62,20 +60,23 @@ use Neos\ContentRepository\Core\SharedModel\Exception\NodeAggregateCurrentlyDoes
 use Neos\ContentRepository\Core\SharedModel\Exception\WorkspaceContainsPublishableChanges;
 use Neos\ContentRepository\Core\SharedModel\Exception\WorkspaceDoesNotExist;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
+use Neos\ContentRepositoryRegistry\Exception\ContentRepositoryNotFoundException;
+use Neos\ContentRepositoryRegistry\Exception\InvalidConfigurationException;
 use Neos\Flow\Annotations as Flow;
+use Neos\Flow\Security;
 use Neos\Neos\Domain\Model;
 use Neos\Neos\Domain\Service\NodeTypeNameFactory;
+use Neos\Neos\Domain\Service\UserService;
 use Neos\Neos\Domain\Service\WorkspacePublishingService;
 use Neos\Neos\Domain\Service\WorkspaceService;
 use Neos\Neos\Domain\SubtreeTagging\SoftRemoval\SoftRemovalGarbageCollector;
 use Neos\Neos\Fusion\Cache\CacheFlushingStrategy;
 use Neos\Neos\Fusion\Cache\ContentCacheFlusher;
 use Neos\Neos\Fusion\Cache\FlushWorkspaceRequest;
-use Neos\OpenApi\Attributes\AuthContext;
+use Neos\Neos\Security\Authorization\ContentRepositoryAuthorizationService;
 use Neos\OpenApi\Attributes\Operation;
 use Neos\OpenApi\Attributes\Parameter;
 use Neos\OpenApi\Attributes\RequestBody;
-use Neos\Party\Domain\Service\PartyService;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
@@ -101,9 +102,10 @@ final readonly class Workspaces
     private ?\DateInterval $garbageCollectionGracePeriod;
 
     public function __construct(
-        private ContentRepositoryFinder $contentRepositoryFinder,
         private ContentRepositoryRegistry $contentRepositoryRegistry,
-        private WorkspaceResolver $workspaceResolver,
+        private ContentRepositoryAuthorizationService $contentRepositoryAuthorizationService,
+        private Security\Context $securityContext,
+        private UserService $userService,
         private WorkspacePublishingService $workspacePublishingService,
         private WorkspaceService $workspaceService,
         private ContentCacheFlusher $contentCacheFlusher,
@@ -111,7 +113,6 @@ final readonly class Workspaces
         private WorkspaceRoleSubjects $workspaceRoleSubjects,
         private ContentSubgraphs $contentSubgraphs,
         private SoftRemovalGarbageCollector $softRemovalGarbageCollector,
-        private PartyService $partyService,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.maxRead')]
         ?int $maxEventsRead = null,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.diffLookback')]
@@ -136,15 +137,19 @@ final readonly class Workspaces
     )]
     public function list(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        #[AuthContext] ApiCaller $caller,
-    ): Schema\WorkspaceListing|NotFoundResponse {
-        $contentRepository = $this->contentRepositoryFinder->find($contentRepositoryId->toContentRepositoryId());
-        if ($contentRepository === null) {
+    ): Schema\WorkspaceListing|NotFoundResponse|ServerErrorResponse {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
             return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        $roles = $this->securityContext->getRoles();
+        $userId = $this->userService->getCurrentUser()?->getId();
         $workspaces = [];
         foreach ($contentRepository->findWorkspaces() as $workspace) {
-            $permissions = $this->workspaceResolver->permissionsOf($contentRepository->id, $workspace->workspaceName, $caller);
+            $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $workspace->workspaceName, $roles, $userId);
             if (!$permissions->read) {
                 continue;
             }
@@ -171,12 +176,30 @@ final readonly class Workspaces
     public function get(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
-        #[AuthContext] ApiCaller $caller,
-    ): Schema\Workspace|NotFoundResponse {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+    ): Schema\Workspace|NotFoundResponse|ServerErrorResponse {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         return $this->workspaceOf($workspace);
     }
 
@@ -193,11 +216,13 @@ final readonly class Workspaces
     public function create(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         #[RequestBody(description: 'The workspace')] WorkspaceCreate $newWorkspace,
-        #[AuthContext] ApiCaller $caller,
-    ): WorkspaceCreatedResponse|NotFoundResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse {
-        $contentRepository = $this->contentRepositoryFinder->find($contentRepositoryId->toContentRepositoryId());
-        if ($contentRepository === null) {
+    ): WorkspaceCreatedResponse|NotFoundResponse|ServerErrorResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
             return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $classification = $newWorkspace->classification();
         if ($classification !== Schema\WorkspaceClassification::SHARED && $classification !== Schema\WorkspaceClassification::PERSONAL) {
@@ -220,13 +245,13 @@ final readonly class Workspaces
             return UnprocessableContentResponse::because('A shared workspace needs a title');
         }
         // the creator of a shared workspace manages it, a personal one is the owner's: both need a Neos user
-        $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
-        if (!$user instanceof Model\User) {
+        $user = $this->userService->getCurrentUser();
+        if ($user === null) {
             return UnprocessableContentResponse::because('The account has no Neos user to create the workspace for');
         }
         // in the body, not the path: a base the account may not read is unprocessable, as an unknown one
         $baseWorkspaceName = $newWorkspace->baseWorkspaceName();
-        if (!$this->isReadable($contentRepository, $baseWorkspaceName, $caller)) {
+        if (!$this->isReadable($contentRepository, $baseWorkspaceName)) {
             return UnprocessableContentResponse::because(sprintf('There is no workspace %s the account may read in the content repository %s', $baseWorkspaceName->value, $contentRepositoryId->value));
         }
         if ($classification === Schema\WorkspaceClassification::PERSONAL) {
@@ -283,12 +308,13 @@ final readonly class Workspaces
             throw $exception;
         }
 
-        $created = $this->workspaceResolver->resolve($contentRepositoryId, Schema\WorkspaceName::fromString($workspaceName->value), $caller);
-        if ($created instanceof NotFoundResponse) {
-            // can't happen: its manager or owner may read it
-            throw new \RuntimeException(sprintf('The workspace %s was created, but the account may not read it', $workspaceName->value), 1760280001);
-        }
-        return new WorkspaceCreatedResponse($this->workspaceOf($created));
+        $created = $contentRepository->findWorkspaceByName($workspaceName)
+            ?? throw new \RuntimeException(sprintf('The workspace %s was created, but can\'t be found', $workspaceName->value), 1760280001);
+        return new WorkspaceCreatedResponse(Schema\Workspace::from(
+            $created,
+            $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $workspaceName),
+            $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $workspaceName, $this->securityContext->getRoles(), $user->getId()),
+        ));
     }
 
     #[Operation(
@@ -304,13 +330,31 @@ final readonly class Workspaces
     public function update(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
-        #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'The metadata to change')] WorkspaceUpdate $patch,
-    ): Schema\Workspace|NotFoundResponse|ForbiddenResponse|UnprocessableContentResponse {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+    ): Schema\Workspace|NotFoundResponse|ServerErrorResponse|ForbiddenResponse|UnprocessableContentResponse {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         // never changeable, whoever asks: Neos' workspace module offers no editing for them (WorkspaceController::editAction())
         if ($workspace->workspace->isRootWorkspace()) {
             return UnprocessableContentResponse::because(sprintf('The workspace %s is a root workspace, which can\'t be changed', $workspaceName->value));
@@ -359,14 +403,32 @@ final readonly class Workspaces
     public function delete(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
-        #[AuthContext] ApiCaller $caller,
         #[Parameter(in: 'query', description: 'Whether to delete the workspace with its unpublished changes, which are lost then. false if omitted: a workspace with changes is a 409')]
         bool $force = false,
-    ): NotFoundResponse|ForbiddenResponse|UnprocessableContentResponse|ConflictResponse|null {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+    ): NotFoundResponse|ServerErrorResponse|ForbiddenResponse|UnprocessableContentResponse|ConflictResponse|null {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         $contentRepositoryId = $workspace->contentRepository->id;
         $workspaceName = $workspace->workspace->workspaceName;
         // never deletable, whoever asks
@@ -381,7 +443,7 @@ final readonly class Workspaces
         }
         $dependants = $workspace->contentRepository->findWorkspaces()->getDependantWorkspaces($workspaceName);
         if (!$dependants->isEmpty()) {
-            return ConflictResponse::because(sprintf('The workspace %s can\'t be deleted, other workspaces are based on it: %s', $workspaceName->value, $this->namesOf($contentRepositoryId, $dependants, $caller)));
+            return ConflictResponse::because(sprintf('The workspace %s can\'t be deleted, other workspaces are based on it: %s', $workspaceName->value, $this->namesOf($contentRepositoryId, $dependants)));
         }
         // the content repository's own check before publishing or discarding, the count of the changes is @internal
         if ($workspace->workspace->hasPublishableChanges() && !$force) {
@@ -400,12 +462,14 @@ final readonly class Workspaces
     /**
      * The names of the workspaces the account may read, the others only counted, so they can't be probed
      */
-    private function namesOf(SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId, SharedModel\Workspace\Workspaces $workspaces, ApiCaller $caller): string
+    private function namesOf(SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId, SharedModel\Workspace\Workspaces $workspaces): string
     {
+        $roles = $this->securityContext->getRoles();
+        $userId = $this->userService->getCurrentUser()?->getId();
         $names = [];
         $others = 0;
         foreach ($workspaces as $workspace) {
-            if ($this->workspaceResolver->permissionsOf($contentRepositoryId, $workspace->workspaceName, $caller)->read) {
+            if ($this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepositoryId, $workspace->workspaceName, $roles, $userId)->read) {
                 $names[] = $workspace->workspaceName->value;
             } else {
                 $others++;
@@ -421,10 +485,10 @@ final readonly class Workspaces
     /**
      * Whether the workspace (one a request body names, so a 422 if not) exists and the token's account may read it
      */
-    private function isReadable(ContentRepository $contentRepository, Schema\WorkspaceName $workspaceName, ApiCaller $caller): bool
+    private function isReadable(ContentRepository $contentRepository, Schema\WorkspaceName $workspaceName): bool
     {
         return $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName()) !== null
-            && $this->workspaceResolver->permissionsOf($contentRepository->id, $workspaceName->toWorkspaceName(), $caller)->read;
+            && $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $workspaceName->toWorkspaceName(), $this->securityContext->getRoles(), $this->userService->getCurrentUser()?->getId())->read;
     }
 
     #[Operation(
@@ -441,12 +505,30 @@ final readonly class Workspaces
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
         #[RequestBody(description: 'The new base workspace')] BaseWorkspaceChange $change,
-        #[AuthContext] ApiCaller $caller,
-    ): Schema\Workspace|NotFoundResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+    ): Schema\Workspace|NotFoundResponse|ServerErrorResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         // never, whoever asks
         if ($workspace->workspace->isRootWorkspace()) {
             return UnprocessableContentResponse::because(sprintf('The workspace %s is a root workspace, it has no base to change', $workspaceName->value));
@@ -455,7 +537,7 @@ final readonly class Workspaces
             return ForbiddenResponse::because(sprintf('You may not manage the workspace %s', $workspaceName->value));
         }
         // the body names it, so it's a 422, not the 404 of the path
-        if (!$this->isReadable($workspace->contentRepository, $change->baseWorkspaceName, $caller)) {
+        if (!$this->isReadable($contentRepository, $change->baseWorkspaceName)) {
             return UnprocessableContentResponse::because(sprintf('There is no workspace %s in the content repository %s to base the workspace on', $change->baseWorkspaceName->value, $contentRepositoryId->value));
         }
         // the content repository would skip the command
@@ -497,13 +579,31 @@ final readonly class Workspaces
     public function publish(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
-        #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'Which changes to publish, all of them if left out')] WorkspacePublish $selection = new WorkspacePublish(),
-    ): Schema\PublishingResult|NotFoundResponse|ForbiddenResponse|WorkspaceConflictResponse|UnprocessableContentResponse {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+    ): Schema\PublishingResult|NotFoundResponse|ServerErrorResponse|ForbiddenResponse|WorkspaceConflictResponse|UnprocessableContentResponse {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         // never, whoever asks
         if ($workspace->workspace->isRootWorkspace()) {
             return UnprocessableContentResponse::because(sprintf('The workspace %s is a root workspace, it has no base to publish to', $workspaceName->value));
@@ -512,8 +612,8 @@ final readonly class Workspaces
         if (!$workspace->permissions->write) {
             return ForbiddenResponse::because(sprintf('You may not publish the workspace %s', $workspaceName->value));
         }
-        // Neos' auth provider requires it as well, with Flow's security context: checked with the token's account first
-        if (!$this->workspaceResolver->permissionsOf($workspace->contentRepository->id, $workspace->workspace->baseWorkspaceName, $caller)->write) {
+        // Neos' auth provider requires it as well: checked first for a 403 that names the base
+        if (!$this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $workspace->workspace->baseWorkspaceName, $roles, $this->userService->getCurrentUser()?->getId())->write) {
             return ForbiddenResponse::because(sprintf('You may not publish to the base workspace %s', $baseWorkspaceName));
         }
         $scope = $this->changeScopeOf($workspace, $selection->siteAggregateId, $selection->documentAggregateIds);
@@ -537,13 +637,31 @@ final readonly class Workspaces
     public function discard(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
-        #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'Which changes to discard, all of them if left out')] WorkspaceDiscard $selection = new WorkspaceDiscard(),
-    ): Schema\DiscardingResult|NotFoundResponse|ForbiddenResponse|WorkspaceConflictResponse|UnprocessableContentResponse {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+    ): Schema\DiscardingResult|NotFoundResponse|ServerErrorResponse|ForbiddenResponse|WorkspaceConflictResponse|UnprocessableContentResponse {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         // never, whoever asks: changes are discarded by forking the base again
         if ($workspace->workspace->isRootWorkspace()) {
             return UnprocessableContentResponse::because(sprintf('The workspace %s is a root workspace, it has no changes to discard', $workspaceName->value));
@@ -716,14 +834,32 @@ final readonly class Workspaces
     public function rebase(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
-        #[AuthContext] ApiCaller $caller,
         #[RequestBody(description: 'How to rebase, optional: with strategy fail if left out')] WorkspaceRebase $rebase = new WorkspaceRebase(),
-    ): Schema\Workspace|NotFoundResponse|ForbiddenResponse|WorkspaceConflictResponse|UnprocessableContentResponse {
+    ): Schema\Workspace|NotFoundResponse|ServerErrorResponse|ForbiddenResponse|WorkspaceConflictResponse|UnprocessableContentResponse {
         $strategy = $rebase->strategy();
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         // never, whoever asks
         if ($workspace->workspace->isRootWorkspace()) {
             return UnprocessableContentResponse::because(sprintf('The workspace %s is a root workspace, it has no base to rebase on', $workspaceName->value));
@@ -759,12 +895,30 @@ final readonly class Workspaces
     public function listRoles(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
-        #[AuthContext] ApiCaller $caller,
-    ): Schema\WorkspaceRoleAssignmentListing|NotFoundResponse|ForbiddenResponse {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+    ): Schema\WorkspaceRoleAssignmentListing|NotFoundResponse|ServerErrorResponse|ForbiddenResponse {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         if (!$workspace->permissions->manage) {
             return ForbiddenResponse::because(sprintf('You may not manage the workspace %s, only its managers see its roles', $workspaceName->value));
         }
@@ -789,12 +943,30 @@ final readonly class Workspaces
         Schema\WorkspaceRoleSubjectType $subjectType,
         Schema\WorkspaceRoleSubjectId $subjectId,
         #[RequestBody(description: 'The role')] WorkspaceRoleAssign $assignment,
-        #[AuthContext] ApiCaller $caller,
-    ): Schema\WorkspaceRoleAssignment|NotFoundResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+    ): Schema\WorkspaceRoleAssignment|NotFoundResponse|ServerErrorResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         $crId = $workspace->contentRepository->id;
         $name = $workspace->workspace->workspaceName;
         // never, whoever asks: Neos' workspace module offers no role assignments for them, though WorkspaceService would allow it
@@ -815,7 +987,7 @@ final readonly class Workspaces
         if ($existing?->role === $role) {
             return Schema\WorkspaceRoleAssignment::from($existing);
         }
-        if ($existing !== null && !$role->isAtLeast($existing->role) && $this->isCallersUser($roleSubject, $caller)) {
+        if ($existing !== null && !$role->isAtLeast($existing->role) && $this->isCallersUser($roleSubject)) {
             return UnprocessableContentResponse::because('You can\'t lower your own role in the workspace, ask another manager');
         }
         $newAssignment = Model\WorkspaceRoleAssignment::create($roleSubject, $role);
@@ -869,23 +1041,40 @@ final readonly class Workspaces
         Schema\WorkspaceName $workspaceName,
         Schema\WorkspaceRoleSubjectType $subjectType,
         Schema\WorkspaceRoleSubjectId $subjectId,
-        #[AuthContext] ApiCaller $caller,
-    ): NotFoundResponse|ForbiddenResponse|UnprocessableContentResponse|null {
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+    ): NotFoundResponse|ServerErrorResponse|ForbiddenResponse|UnprocessableContentResponse|null {
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         if (!$workspace->permissions->manage) {
             return ForbiddenResponse::because(sprintf('You may not manage the workspace %s', $workspaceName->value));
         }
         $crId = $workspace->contentRepository->id;
         $name = $workspace->workspace->workspaceName;
-        $notFound = NotFoundResponse::because(sprintf('The %s %s has no role in the workspace %s', $subjectType->value, $subjectId->value, $workspaceName->value));
         $roleSubject = $this->workspaceRoleSubjects->subjectOf($subjectType, $subjectId);
         if ($roleSubject === null || $this->roleAssignmentOf($crId, $name, $roleSubject) === null) {
-            return $notFound;
+            return NotFoundResponse::because(sprintf('The %s %s has no role in the workspace %s', $subjectType->value, $subjectId->value, $workspaceName->value));
         }
-        if ($this->isCallersUser($roleSubject, $caller)) {
+        if ($this->isCallersUser($roleSubject)) {
             return UnprocessableContentResponse::because('You can\'t remove your own role in the workspace, ask another manager');
         }
         try {
@@ -895,7 +1084,7 @@ final readonly class Workspaces
         } catch (\RuntimeException $exception) {
             // unassigned by another request meanwhile
             if ($exception->getCode() === 1728477071) {
-                return $notFound;
+                return NotFoundResponse::because(sprintf('The %s %s has no role in the workspace %s', $subjectType->value, $subjectId->value, $workspaceName->value));
             }
             throw $exception;
         }
@@ -925,10 +1114,10 @@ final readonly class Workspaces
         return null;
     }
 
-    private function isCallersUser(Model\WorkspaceRoleSubject $subject, ApiCaller $caller): bool
+    private function isCallersUser(Model\WorkspaceRoleSubject $subject): bool
     {
-        $user = $this->partyService->getAssignedPartyOfAccount($caller->account);
-        return $user instanceof Model\User && $subject->equals(Model\WorkspaceRoleSubject::createForUser($user->getId()));
+        $user = $this->userService->getCurrentUser();
+        return $user !== null && $subject->equals(Model\WorkspaceRoleSubject::createForUser($user->getId()));
     }
 
     #[Operation(
@@ -945,7 +1134,6 @@ final readonly class Workspaces
         ServerRequestInterface $request,
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
-        #[AuthContext] ApiCaller $caller,
         #[Parameter(in: 'query', description: 'Only the changes in the document with this aggregate id: of the document itself and its content, not of its child documents (the changes whose documentAggregateId it is)')]
         ?Nodes\Schema\NodeAggregateId $filterByDocument = null,
         #[Parameter(in: 'query', description: 'Only the changes in the site with this aggregate id (the changes whose siteAggregateId it is)')]
@@ -960,7 +1148,7 @@ final readonly class Workspaces
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
-    ): Schema\PaginatedChangeListing|BadRequestResponse|NotFoundResponse {
+    ): Schema\PaginatedChangeListing|BadRequestResponse|NotFoundResponse|ServerErrorResponse {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(ChangeQuery::INCLUDE_PATHS);
         if ($unsupported !== []) {
@@ -970,10 +1158,29 @@ final readonly class Workspaces
         if ($query instanceof BadRequestResponse) {
             return $query;
         }
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         return $query->page(
             $request,
             $this->workspacePublishingService->pendingWorkspaceChanges($workspace->contentRepository->id, $workspace->workspace->workspaceName),
@@ -997,7 +1204,6 @@ final readonly class Workspaces
         ServerRequestInterface $request,
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
-        #[AuthContext] ApiCaller $caller,
         #[Parameter(in: 'query', description: 'The sequenceNumber of the last event of the page before in the listing\'s order (newer events oldest first, older ones newest first), the first page if omitted')]
         ?Schema\SequenceNumber $after = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
@@ -1014,7 +1220,7 @@ final readonly class Workspaces
         ?Nodes\Schema\NodeAggregateId $filterByDocument = null,
         #[Parameter(in: 'query', description: 'Only the SubtreeWasTagged and SubtreeWasUntagged events of these tags, comma-separated, e.g. removed for deletions and restorations, disabled for hiding and showing')]
         ?SubtreeTags $filterByTag = null,
-    ): Schema\PaginatedEventListing|BadRequestResponse|NotFoundResponse|ConflictResponse {
+    ): Schema\PaginatedEventListing|BadRequestResponse|NotFoundResponse|ServerErrorResponse|ConflictResponse {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(EventQuery::INCLUDE_PATHS);
         if ($unsupported !== []) {
@@ -1024,10 +1230,29 @@ final readonly class Workspaces
         if ($query instanceof BadRequestResponse) {
             return $query;
         }
-        $workspace = $this->workspaceResolver->resolve($contentRepositoryId, $workspaceName, $caller);
-        if ($workspace instanceof NotFoundResponse) {
-            return $workspace;
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
+        // the same 404 for a workspace the account may not read as for an unknown one, so workspaces can't be probed
+        $found = $contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName());
+        if ($found === null) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $roles = $this->securityContext->getRoles();
+        $permissions = $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $found->workspaceName, $roles, $this->userService->getCurrentUser()?->getId());
+        if (!$permissions->read) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        try {
+            $contentGraph = $contentRepository->getContentGraph($found->workspaceName);
+        } catch (AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        }
+        $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
         $contentStreamId = $workspace->workspace->currentContentStreamId;
         $contentStreamEvents = $this->contentRepositoryRegistry->buildService($workspace->contentRepository->id, new ContentStreamEventsFactory());
         $firstEvent = $contentStreamEvents->findFirst($contentStreamId);

@@ -22,9 +22,9 @@ Neos:
             'Neos\Api\Endpoint\Users\Users': true
             'Neos\Api\Endpoint\Sites\Sites': true
             'Neos\Api\Endpoint\ContentRepositories\ContentRepositories': true
+            'Neos\Api\Endpoint\NodeTypes\NodeTypes': true
             'Neos\Api\Endpoint\Workspaces\Workspaces': true
             'Neos\Api\Endpoint\Nodes\Nodes': true
-            'Neos\Api\Endpoint\NodeTypes\NodeTypes': true
             'Neos\Api\Endpoint\DataSources\DataSources': true
             'Neos\Api\Endpoint\Assets\Assets': true
             'Neos\Api\Endpoint\AssetTags\AssetTags': true

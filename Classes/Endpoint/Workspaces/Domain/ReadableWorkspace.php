@@ -34,10 +34,10 @@ final class ReadableWorkspace
     private ContentGraphInterface|null|false $baseContentGraph = false;
 
     /**
-     * @param Model\WorkspacePermissions $permissions the token's account's, by its workspace roles or as the owner
-     * @param array<Role> $roles the token's account's
+     * @param Model\WorkspacePermissions $permissions the account's, by its workspace roles or as the owner
+     * @param array<Role> $roles the account's, from Flow's security context
      */
-    public function __construct(
+    private function __construct(
         public readonly ContentRepository $contentRepository,
         public readonly SharedModel\Workspace\Workspace $workspace,
         public readonly Model\WorkspacePermissions $permissions,
@@ -45,6 +45,21 @@ final class ReadableWorkspace
         private readonly array $roles,
         private readonly ContentRepositoryAuthorizationService $contentRepositoryAuthorizationService,
     ) {
+    }
+
+    /**
+     * @param Model\WorkspacePermissions $permissions the account's, by its workspace roles or as the owner
+     * @param array<Role> $roles the account's, from Flow's security context
+     */
+    public static function from(
+        ContentRepository $contentRepository,
+        SharedModel\Workspace\Workspace $workspace,
+        Model\WorkspacePermissions $permissions,
+        ContentGraphInterface $contentGraph,
+        array $roles,
+        ContentRepositoryAuthorizationService $contentRepositoryAuthorizationService,
+    ): self {
+        return new self($contentRepository, $workspace, $permissions, $contentGraph, $roles, $contentRepositoryAuthorizationService);
     }
 
     /**

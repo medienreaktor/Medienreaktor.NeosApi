@@ -41,7 +41,6 @@ use Neos\Party\Domain\Service\PartyService;
 final readonly class ContentSubgraphs
 {
     public function __construct(
-        private ContentRepositoryFinder $contentRepositoryFinder,
         private ContentRepositoryRegistry $contentRepositoryRegistry,
         private ContentRepositoryAuthorizationService $contentRepositoryAuthorizationService,
         private AccountPrivileges $accountPrivileges,
@@ -52,23 +51,14 @@ final readonly class ContentSubgraphs
     }
 
     /**
-     * The subgraph as the account sees it, null if the content repository or workspace doesn't exist or the account
-     * may not read it: both are a 404, so workspaces can't be probed
+     * The subgraph as the account sees it, null if the workspace doesn't exist or the account may not read it: both
+     * are a 404, so workspaces can't be probed
      *
      * @param bool $excludeDisabled leave out disabled nodes even if the account may see them, as the frontend does
      *                              (Neos\Neos\Controller\Frontend\NodeController::showAction()), otherwise it's the
      *                              account's visibility as in the Neos backend and its preview (previewAction())
      * @param bool $includeRemoved find soft removed nodes as well (tagged removed, e.g. for a trash), which Neos never
      *                             shows: the account's node privileges still apply
-     */
-    public function find(ContentRepositoryId $contentRepositoryId, WorkspaceName $workspaceName, DimensionSpacePoint $dimensionSpacePoint, bool $excludeDisabled, bool $includeRemoved = false): ?ContentSubgraphInterface
-    {
-        $contentRepository = $this->contentRepositoryFinder->find($contentRepositoryId);
-        return $contentRepository !== null ? $this->findIn($contentRepository, $workspaceName, $dimensionSpacePoint, $excludeDisabled, $includeRemoved) : null;
-    }
-
-    /**
-     * As find(), for a content repository found already
      */
     public function findIn(ContentRepository $contentRepository, WorkspaceName $workspaceName, DimensionSpacePoint $dimensionSpacePoint, bool $excludeDisabled, bool $includeRemoved = false): ?ContentSubgraphInterface
     {
