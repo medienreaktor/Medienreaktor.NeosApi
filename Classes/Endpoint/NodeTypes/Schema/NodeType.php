@@ -87,12 +87,15 @@ final readonly class NodeType implements ProvidesSchema
             NodeTypeNameList::from($nodeType->getDeclaredSuperTypes()),
             is_string($group) && $group !== '' ? $group : null,
             is_int($position) || is_string($position) ? $position : null,
-            $withProperties ? self::properties($nodeType) : null,
-            $withReferences ? self::references($nodeType) : null,
+            $withProperties ? NodeTypePropertyList::from($nodeType) : null,
+            $withReferences ? NodeTypeReferenceList::from($nodeType) : null,
             // an object where it is empty: the serializer can't tell an empty map from an empty list
             $configuration === [] ? new \stdClass() : $configuration,
-            $withAllowedChildNodeTypes ? self::allowedChildNodeTypes($nodeType, $childNodeTypeCandidates) : null,
-            $withTetheredChildNodes ? self::tetheredChildNodes($nodeType, $nodeTypeManager, $childNodeTypeCandidates) : null,
+            $withAllowedChildNodeTypes ? NodeTypeNameList::from(array_filter(
+                $childNodeTypeCandidates,
+                static fn (Core\NodeType\NodeType $candidate) => $nodeType->allowsChildNodeType($candidate),
+            )) : null,
+            $withTetheredChildNodes ? NodeTypeTetheredChildNodeList::from($nodeType, $nodeTypeManager, $childNodeTypeCandidates) : null,
         );
     }
 
@@ -134,28 +137,6 @@ final readonly class NodeType implements ProvidesSchema
         );
     }
 
-    private static function properties(Core\NodeType\NodeType $nodeType): NodeTypePropertyList
-    {
-        $properties = [];
-        foreach ($nodeType->getProperties() as $name => $configuration) {
-            // internal plumbing like _hidden, not content
-            if (str_starts_with((string)$name, '_')) {
-                continue;
-            }
-            $properties[] = NodeTypeProperty::from((string)$name, is_array($configuration) ? $configuration : []);
-        }
-        return new NodeTypePropertyList(...$properties);
-    }
-
-    private static function references(Core\NodeType\NodeType $nodeType): NodeTypeReferenceList
-    {
-        $references = [];
-        foreach ($nodeType->getReferences() as $name => $configuration) {
-            $references[] = NodeTypeReference::from((string)$name, is_array($configuration) ? $configuration : []);
-        }
-        return new NodeTypeReferenceList(...$references);
-    }
-
     /**
      * The node types a node can be created with: neither abstract nor root, sorted by name
      *
@@ -169,27 +150,6 @@ final readonly class NodeType implements ProvidesSchema
         );
         ksort($candidates);
         return array_values($candidates);
-    }
-
-    /**
-     * @param list<Core\NodeType\NodeType> $candidates
-     */
-    private static function allowedChildNodeTypes(Core\NodeType\NodeType $nodeType, array $candidates): NodeTypeNameList
-    {
-        return NodeTypeNameList::from(array_filter(
-            $candidates,
-            static fn (Core\NodeType\NodeType $candidate) => $nodeType->allowsChildNodeType($candidate),
-        ));
-    }
-
-    /**
-     * @param list<Core\NodeType\NodeType> $candidates
-     */
-    private static function tetheredChildNodes(Core\NodeType\NodeType $nodeType, Core\NodeType\NodeTypeManager $nodeTypeManager, array $candidates): NodeTypeTetheredChildNodeList
-    {
-        return new NodeTypeTetheredChildNodeList(...$nodeType->tetheredNodeTypeDefinitions->map(
-            static fn (Core\NodeType\TetheredNodeTypeDefinition $definition) => NodeTypeTetheredChildNode::from($nodeType, $definition, $nodeTypeManager, $candidates),
-        ));
     }
 
     /**
