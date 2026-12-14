@@ -17,7 +17,7 @@ use Neos\Media\Domain\Model\ImageInterface;
 use Neos\Media\Domain\Repository\AssetRepository;
 
 /**
- * The counterpart of NodeSerializer::properties() and ::references(): property values and references in the form the API
+ * The counterpart of Nodes\Schema\Node::serializedProperties() and its references: property values and references in the form the API
  * reads them, converted to what the content repository writes, by the types the node type declares
  *
  * The content repository's own converters are internal, so the types are converted here: string, integer, float, boolean
@@ -146,7 +146,7 @@ final readonly class PropertyValues
     }
 
     /**
-     * The asset {"id": "…"} as NodeSerializer gives it (its url is ignored), null if it isn't one
+     * The asset {"id": "…"} as Nodes\Schema\Node gives it (its url is ignored), null if it isn't one
      *
      * @throws InvalidPropertyValue if there is no asset of the type with the id
      */

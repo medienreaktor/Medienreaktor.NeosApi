@@ -33,7 +33,6 @@ use Neos\Api\Infrastructure\ContentRepository\ContentRepositoryFinder;
 use Neos\Api\Infrastructure\ContentRepository\ContentStreamEvents;
 use Neos\Api\Infrastructure\ContentRepository\ContentStreamEventsFactory;
 use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
-use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiCaller;
 use Neos\Api\Security\ApiScopes;
@@ -111,7 +110,6 @@ final readonly class Workspaces
         private ChangeDiffer $changeDiffer,
         private WorkspaceRoleSubjects $workspaceRoleSubjects,
         private ContentSubgraphs $contentSubgraphs,
-        private NodeSerializer $nodeSerializer,
         private SoftRemovalGarbageCollector $softRemovalGarbageCollector,
         private PartyService $partyService,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.maxRead')]
@@ -981,7 +979,7 @@ final readonly class Workspaces
             $this->workspacePublishingService->pendingWorkspaceChanges($workspace->contentRepository->id, $workspace->workspace->workspaceName),
             $workspace,
             $this->changeDiffer,
-            IncludedNodes::for($query->include(), $workspace, $this->contentSubgraphs, $this->nodeSerializer, $this->contentRepositoryRegistry),
+            IncludedNodes::for($query->include(), $workspace, $this->contentSubgraphs, $this->contentRepositoryRegistry),
         );
     }
 
@@ -1045,8 +1043,8 @@ final readonly class Workspaces
             $eventTypes !== null ? $contentStreamEvents->load($contentStreamId, $eventTypes) : null,
             $workspace,
             $meta,
-            IncludedNodes::for($query->include(), $workspace, $this->contentSubgraphs, $this->nodeSerializer, $this->contentRepositoryRegistry),
-            new EventDiffer($workspace, $this->nodeSerializer, $this->eventDiffLookback),
+            IncludedNodes::for($query->include(), $workspace, $this->contentSubgraphs, $this->contentRepositoryRegistry),
+            new EventDiffer($workspace, $this->eventDiffLookback),
         );
     }
 

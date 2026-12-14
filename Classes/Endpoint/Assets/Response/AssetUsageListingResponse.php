@@ -8,7 +8,6 @@ use Neos\Api\Endpoint\Assets\Schema\AssetUsage;
 use Neos\Api\Endpoint\Assets\Schema\AssetUsageList;
 use Neos\Api\Endpoint\Assets\Schema\AssetUsageListingMeta;
 use Neos\Api\Endpoint\Nodes\Schema\Node;
-use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
 use Neos\Api\Shared\Response\SuccessfulTrait;
 use Neos\ContentRepository\Core\Feature\Security\Exception\AccessDenied;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindClosestNodeFilter;
@@ -44,7 +43,7 @@ final readonly class AssetUsageListingResponse implements ApiResponse, ProvidesS
      *
      * @param iterable<UsageReference> $references
      */
-    public static function from(iterable $references, ContentRepositoryRegistry $contentRepositoryRegistry, NodeSerializer $nodeSerializer): self
+    public static function from(iterable $references, ContentRepositoryRegistry $contentRepositoryRegistry): self
     {
         $usages = [];
         $inaccessible = 0;
@@ -67,8 +66,8 @@ final readonly class AssetUsageListingResponse implements ApiResponse, ProvidesS
             }
             $documentNode = $subgraph->findClosestNode($node->aggregateId, FindClosestNodeFilter::create(nodeTypes: NodeTypeNameFactory::NAME_DOCUMENT));
             $usages[] = new AssetUsage(
-                Node::from($node, $nodeSerializer, false),
-                $documentNode !== null ? Node::from($documentNode, $nodeSerializer, false) : null,
+                Node::from($node),
+                $documentNode !== null ? Node::from($documentNode) : null,
             );
         }
         return new self(new AssetUsageList(...$usages), new AssetUsageListingMeta(count($usages), $inaccessible));

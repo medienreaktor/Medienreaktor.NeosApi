@@ -18,7 +18,6 @@ use Neos\Api\Endpoint\Assets\Response\AssetUsageListingResponse;
 use Neos\Api\Endpoint\Assets\Response\AssetVariantListingResponse;
 use Neos\Api\Endpoint\AssetTags;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
-use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
 use Neos\Api\Infrastructure\Http\MultipartForm;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
@@ -76,7 +75,6 @@ final readonly class Assets
         private AssetCollectionRepository $assetCollectionRepository,
         private ImageService $imageService,
         private ContentRepositoryRegistry $contentRepositoryRegistry,
-        private NodeSerializer $nodeSerializer,
         private PersistenceManagerInterface $persistenceManager,
         private ResourceManager $resourceManager,
         private AssetModelMappingStrategyInterface $assetModelMappingStrategy,
@@ -230,7 +228,6 @@ final readonly class Assets
         return AssetUsageListingResponse::from(
             $asset instanceof Model\AssetInterface ? $this->assetService->getUsageReferences($asset) : [],
             $this->contentRepositoryRegistry,
-            $this->nodeSerializer,
         );
     }
 

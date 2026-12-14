@@ -5,14 +5,11 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Workspaces\Domain;
 
 use Neos\Api\Endpoint\Nodes\Schema\Node;
-use Neos\Api\Endpoint\Nodes\Schema\NodeList;
 use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
-use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
 use Neos\Api\Shared\Parameter\IncludePaths;
 use Neos\ContentRepository\Core\DimensionSpace\DimensionSpacePoint;
 use Neos\ContentRepository\Core\Projection\ContentGraph;
 use Neos\ContentRepository\Core\Projection\ContentGraph\ContentSubgraphInterface;
-use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindAncestorNodesFilter;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindClosestNodeFilter;
 use Neos\ContentRepository\Core\SharedModel\Node\NodeAggregateId;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
@@ -54,7 +51,6 @@ final class IncludedNodes
     private function __construct(
         private readonly ReadableWorkspace $workspace,
         private readonly ContentSubgraphs $contentSubgraphs,
-        private readonly NodeSerializer $nodeSerializer,
         private readonly ContentRepositoryRegistry $contentRepositoryRegistry,
         public readonly bool $node,
         private readonly bool $nodeAncestors,
@@ -63,12 +59,11 @@ final class IncludedNodes
     ) {
     }
 
-    public static function for(IncludePaths $include, ReadableWorkspace $workspace, ContentSubgraphs $contentSubgraphs, NodeSerializer $nodeSerializer, ContentRepositoryRegistry $contentRepositoryRegistry): self
+    public static function for(IncludePaths $include, ReadableWorkspace $workspace, ContentSubgraphs $contentSubgraphs, ContentRepositoryRegistry $contentRepositoryRegistry): self
     {
         return new self(
             $workspace,
             $contentSubgraphs,
-            $nodeSerializer,
             $contentRepositoryRegistry,
             $include->includes('node'),
             $include->includes('node.ancestors'),
@@ -164,20 +159,6 @@ final class IncludedNodes
     private function serialize(ContentGraph\Node $node, bool $withAncestors): Node
     {
         $key = $node->aggregateId->value . '|' . $node->workspaceName->value . '|' . $node->dimensionSpacePoint->hash . '|' . ($withAncestors ? 'ancestors' : '');
-        return $this->serialized[$key] ??= Node::from($node, $this->nodeSerializer, false, ancestors: $withAncestors ? $this->ancestors($node) : null);
-    }
-
-    /**
-     * The nodes above the node, nearest first, without the root, as getNode includes them
-     */
-    private function ancestors(ContentGraph\Node $node): NodeList
-    {
-        $ancestors = [];
-        foreach ($this->contentRepositoryRegistry->subgraphForNode($node)->findAncestorNodes($node->aggregateId, FindAncestorNodesFilter::create()) as $ancestor) {
-            if (!$ancestor->classification->isRoot()) {
-                $ancestors[] = Node::from($ancestor, $this->nodeSerializer, false);
-            }
-        }
-        return new NodeList(...$ancestors);
+        return $this->serialized[$key] ??= Node::from($node, $withAncestors ? IncludePaths::fromString('ancestors') : null);
     }
 }

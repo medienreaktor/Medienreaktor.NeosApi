@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Nodes\Schema;
 
+use Neos\ContentRepository\Core\Projection\ContentGraph;
 use Neos\JsonSchema\Nullable;
 use Neos\JsonSchema\ObjectSchema;
 use Neos\JsonSchema\ProvidesSchema;
@@ -12,7 +13,7 @@ use Neos\JsonSchema\StringSchema;
 use Neos\JsonSchema\Support\ObjectProperties;
 
 /**
- * When a node was created and last modified, as ISO 8601, see NodeSerializer::timestamps()
+ * When a node was created and last modified, as ISO 8601, the original ones are of the live workspace
  */
 final readonly class NodeTimestamps implements ProvidesSchema
 {
@@ -22,6 +23,16 @@ final readonly class NodeTimestamps implements ProvidesSchema
         public string $originalCreated,
         public ?string $originalLastModified,
     ) {
+    }
+
+    public static function from(ContentGraph\Node $node): self
+    {
+        return new self(
+            $node->timestamps->created->format(\DateTimeInterface::ATOM),
+            $node->timestamps->lastModified?->format(\DateTimeInterface::ATOM),
+            $node->timestamps->originalCreated->format(\DateTimeInterface::ATOM),
+            $node->timestamps->originalLastModified?->format(\DateTimeInterface::ATOM),
+        );
     }
 
     public static function schema(): Schema

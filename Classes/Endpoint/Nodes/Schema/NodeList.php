@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Nodes\Schema;
 
+use Neos\Api\Shared\Parameter\IncludePaths;
+use Neos\ContentRepository\Core\Projection\ContentGraph;
 use Neos\JsonSchema\ArraySchema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
@@ -29,6 +31,20 @@ final readonly class NodeList implements ProvidesSchema, \IteratorAggregate
     public function __construct(Node ...$nodes)
     {
         $this->nodes = array_values($nodes);
+    }
+
+    /**
+     * The nodes with what the include paths include, see Node::from()
+     *
+     * @param iterable<ContentGraph\Node> $nodes
+     */
+    public static function from(iterable $nodes, ?IncludePaths $include = null, ?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf = null): self
+    {
+        $items = [];
+        foreach ($nodes as $node) {
+            $items[] = Node::from($node, $include, $hasChildrenOf);
+        }
+        return new self(...$items);
     }
 
     public static function schema(): Schema

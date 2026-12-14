@@ -26,10 +26,8 @@ use Neos\Api\Endpoint\Nodes\RequestBody\NodeUriPathSegmentGenerate;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeVariantCreate;
 use Neos\Api\Endpoint\Nodes\Response\NodeCreatedResponse;
 use Neos\Api\Endpoint\Workspaces;
-use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Infrastructure\ContentRepository\FlatDescendantNodesFactory;
 use Neos\Api\Infrastructure\ContentRepository\InvalidPropertyValue;
-use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
 use Neos\Api\Infrastructure\ContentRepository\PropertyValues;
 use Neos\Api\Infrastructure\ContentRepository\UriPathSegments;
 use Neos\Api\Security\ApiAuthContextProvider;
@@ -63,8 +61,6 @@ use Neos\ContentRepository\Core\Feature\SubtreeTagging\Exception\SubtreeIsNotTag
 use Neos\ContentRepository\Core\NodeType;
 use Neos\ContentRepository\Core\Projection\ContentGraph;
 use Neos\ContentRepository\Core\Projection\ContentGraph\ContentSubgraphInterface;
-use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindAncestorNodesFilter;
-use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindChildNodesFilter;
 use Neos\ContentRepository\Core\Projection\ContentGraph\VisibilityConstraints;
 use Neos\ContentRepository\Core\SharedModel;
 use Neos\ContentRepository\Core\SharedModel\Exception\DimensionSpacePointIsNotYetOccupied;
@@ -101,7 +97,6 @@ use Neos\Neos\Security\Authorization\ContentRepositoryAuthorizationService;
 use Neos\OpenApi\Attributes\Operation;
 use Neos\OpenApi\Attributes\Parameter;
 use Neos\OpenApi\Attributes\RequestBody;
-use Neos\Schematic\Serialization\Serializer;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
@@ -121,11 +116,9 @@ final readonly class Nodes
 
     public function __construct(
         private ContentRepositoryRegistry $contentRepositoryRegistry,
-        private ContentSubgraphs $contentSubgraphs,
         private SiteRepository $siteRepository,
         private Security\Context $securityContext,
         private ContentRepositoryAuthorizationService $contentRepositoryAuthorizationService,
-        private NodeSerializer $nodeSerializer,
         private PropertyValues $propertyValues,
         private UriPathSegments $uriPathSegments,
         private NodeVariation $nodeVariation,
@@ -273,12 +266,8 @@ final readonly class Nodes
             return $unknownNodeTypes;
         }
         [$nodes, $total] = $found;
-        $items = [];
-        foreach ($nodes as $node) {
-            $items[] = $this->node($node, $include, $hasChildrenOf);
-        }
         return new Schema\PaginatedNodeListing(
-            new Schema\NodeList(...$items),
+            Schema\NodeList::from($nodes, $include, $hasChildrenOf),
             new ListingMeta($total),
             ListingLinks::for($request, $offset, $limit, $total),
         );
@@ -487,7 +476,7 @@ final readonly class Nodes
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
         }
-        return $this->unknownNodeTypes($hasChildrenOf, $node->contentRepositoryId) ?? $this->node($node, $include, $hasChildrenOf);
+        return $this->unknownNodeTypes($hasChildrenOf, $node->contentRepositoryId) ?? Schema\Node::from($node, $include, $hasChildrenOf);
     }
 
     #[Operation(
@@ -1363,12 +1352,8 @@ final readonly class Nodes
         if ($variants === []) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s', $nodeAggregateId->value, $workspace->value));
         }
-        $items = [];
-        foreach ($variants as $variant) {
-            $items[] = $this->node($variant, $include);
-        }
         return new Schema\NodeVariantListing(
-            new Schema\NodeList(...$items),
+            Schema\NodeList::from($variants, $include),
             new Schema\NodeVariantListingMeta(count($variants), Schema\DimensionSpacePointList::from($covered)),
         );
     }
@@ -1624,7 +1609,7 @@ final readonly class Nodes
     {
         $node = $subgraph->findNodeById($nodeAggregateId);
         return $node !== null
-            ? $this->node($node, $include ?? IncludePaths::none())
+            ? Schema\Node::from($node, $include)
             : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
     }
 
@@ -1672,66 +1657,5 @@ final readonly class Nodes
     {
         $unknown = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $this->contentRepositoryRegistry->get($contentRepositoryId)->getNodeTypeManager()) : [];
         return $unknown !== [] ? BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknown))) : null;
-    }
-
-    /**
-     * @param ContentGraph\Filter\NodeType\NodeTypeCriteria|null $hasChildrenOf the child nodes hasChildren counts, all if null
-     */
-    private function node(ContentGraph\Node $node, IncludePaths $include, ?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf = null): Schema\Node
-    {
-        return Schema\Node::from(
-            $node,
-            $this->nodeSerializer,
-            $include->includes('references'),
-            $include->includes('children') ? $this->nodeList($this->children($node), $include->includes('children.references'), $include->includes('children.hasChildren') ? $hasChildrenOf ?? true : false) : null,
-            $include->includes('variants') ? $this->nodeList($this->contentSubgraphs->findVariants($node), $include->includes('variants.references')) : null,
-            $include->includes('ancestors') ? $this->nodeList($this->ancestors($node), false) : null,
-            $include->includes('hasChildren') ? $this->nodeSerializer->hasChildren($node, $hasChildrenOf) : null,
-            // the referenced nodes as getNode returns them without include
-            $include->includes('references.node') ? fn (ContentGraph\Node $referenced) => Serializer::serialize(Schema\Node::from($referenced, $this->nodeSerializer, false), Schema\Node::schema()) : null,
-        );
-    }
-
-    /**
-     * The nodes above the node, nearest first, without the root
-     *
-     * @return list<ContentGraph\Node>
-     */
-    private function ancestors(ContentGraph\Node $node): array
-    {
-        $ancestors = [];
-        foreach ($this->contentRepositoryRegistry->subgraphForNode($node)->findAncestorNodes($node->aggregateId, FindAncestorNodesFilter::create()) as $ancestor) {
-            if (!$ancestor->classification->isRoot()) {
-                $ancestors[] = $ancestor;
-            }
-        }
-        return $ancestors;
-    }
-
-    /**
-     * @return list<ContentGraph\Node>
-     */
-    private function children(ContentGraph\Node $node): array
-    {
-        return iterator_to_array($this->contentRepositoryRegistry->subgraphForNode($node)->findChildNodes($node->aggregateId, FindChildNodesFilter::create()), false);
-    }
-
-    /**
-     * @param list<ContentGraph\Node> $nodes
-     * @param ContentGraph\Filter\NodeType\NodeTypeCriteria|bool $hasChildren whether to tell if they have child nodes,
-     *     of these node types (true: of all)
-     */
-    private function nodeList(array $nodes, bool $includeReferences, ContentGraph\Filter\NodeType\NodeTypeCriteria|bool $hasChildren = false): Schema\NodeList
-    {
-        $items = [];
-        foreach ($nodes as $node) {
-            $items[] = Schema\Node::from(
-                $node,
-                $this->nodeSerializer,
-                $includeReferences,
-                hasChildren: $hasChildren !== false ? $this->nodeSerializer->hasChildren($node, $hasChildren === true ? null : $hasChildren) : null,
-            );
-        }
-        return new Schema\NodeList(...$items);
     }
 }

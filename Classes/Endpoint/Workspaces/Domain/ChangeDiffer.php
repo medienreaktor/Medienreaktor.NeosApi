@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Workspaces\Domain;
 
+use Neos\Api\Endpoint\Nodes;
 use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
 use Neos\Api\Endpoint\Nodes\Schema\NodeName;
 use Neos\Api\Endpoint\NodeTypes\Schema\NodeTypeName;
@@ -16,7 +17,6 @@ use Neos\Api\Endpoint\Workspaces\Schema\PropertyDiffList;
 use Neos\Api\Endpoint\Workspaces\Schema\ReferenceDiff;
 use Neos\Api\Endpoint\Workspaces\Schema\ReferenceDiffList;
 use Neos\Api\Endpoint\Workspaces\Schema\TagDiff;
-use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
 use Neos\ContentRepository\Core\Projection\ContentGraph\ContentSubgraphInterface;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\FindReferencesFilter;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Node;
@@ -38,11 +38,6 @@ use Neos\Neos\PendingChangesProjection;
 #[Flow\Scope('singleton')]
 final readonly class ChangeDiffer
 {
-    public function __construct(
-        private NodeSerializer $nodeSerializer,
-    ) {
-    }
-
     public function diff(ReadableWorkspace $workspace, PendingChangesProjection\Change $change): ChangeDiff
     {
         // both looked up once per request, not per change
@@ -153,8 +148,8 @@ final readonly class ChangeDiffer
             return new PropertyDiffList();
         }
         sort($names);
-        $values = $this->nodeSerializer->properties($node->properties);
-        $baseValues = $baseNode !== null ? $this->nodeSerializer->properties($baseNode->properties) : [];
+        $values = Nodes\Schema\Node::serializedProperties($node->properties);
+        $baseValues = $baseNode !== null ? Nodes\Schema\Node::serializedProperties($baseNode->properties) : [];
         $diffs = [];
         foreach ($names as $name) {
             $diffs[] = new PropertyDiff($name, $baseValues[$name] ?? null, $values[$name] ?? null);
