@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Infrastructure\ContentRepository;
+namespace Neos\Api\Endpoint\Workspaces\Domain;
 
 use Neos\ContentRepository\Core\Factory\ContentRepositoryServiceInterface;
 use Neos\ContentRepository\Core\Feature\ContentStreamEventStreamName;
@@ -65,15 +65,5 @@ final readonly class ContentStreamEvents implements ContentRepositoryServiceInte
             return null;
         }
         return ContentStreamWasForked::fromArray(json_decode($firstEvent->event->data->value, true, flags: JSON_THROW_ON_ERROR));
-    }
-
-    /**
-     * The event the content stream starts with if it was forked from another one, else null. Reads the first event
-     * only
-     */
-    public function findFork(ContentStreamId $contentStreamId): ?ContentStreamWasForked
-    {
-        $firstEvent = $this->findFirst($contentStreamId);
-        return $firstEvent !== null ? self::forkOf($firstEvent) : null;
     }
 }
