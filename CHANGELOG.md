@@ -26,6 +26,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never match.
 - **Breaking: user IDs are lowercase.** A `userId` with capitals in the path is a 400, no
   longer the user: Neos' user IDs are lowercase UUIDs, and its `UserId` takes nothing else.
+- **Breaking: nodes are addressed in a workspace of the path.** All node operations moved
+  from `/api/cr/{contentRepositoryId}/nodes…` to
+  `/api/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes…`, the `workspaceName` query
+  parameter is gone (reads no longer default to `live`). The `Location` of a new node has only
+  `?dimensionSpacePoint=…`.
+- **Breaking: `dimensionSpacePoint` is required.** Every node operation that reads or writes in
+  a dimension space point needs it, `{}` in a content repository without dimensions. It no
+  longer defaults to the content repository's only point or the default site's.
+- **Breaking: `include` is gone from nodes, what is related to a node has operations of its
+  own.** `GET …/nodes/{nodeAggregateId}/children`, `/descendants`, `/ancestors`, `/references`
+  and `/backreferences` (`listNodeChildren`, `listNodeDescendants`, `listNodeAncestors`,
+  `listNodeReferences`, `listNodeBackReferences`), paged, with `filterByNodeType`,
+  `filterByProperty`, `search` and `sort` where the content repository supports them. They
+  replace `include=children|variants|ancestors|references|references.node` and listNodes'
+  `filterByHierarchy` and `filterByReference`. References are listed as `NodeReference`
+  `{name, properties, node}`. `Node` has no `references`, `children`, `variants` or
+  `ancestors` any more, `hasChildren` is always set (`hasChildrenOfNodeType` narrows it).
+  `updateNodeReferences` returns the plain node. `listNodeVariants` takes no `include`.
+- **Breaking: `listNodes` without `filterByNodeAggregateId` lists the whole workspace**, below
+  the root node `Neos.Neos:Sites`, no longer below the default site's node.
+- **Breaking: `include=node.ancestors` and `document.ancestors` are gone from
+  `listWorkspaceChanges` and `listWorkspaceEvents`.** `listNodeAncestors` (with
+  `includeRemoved=true` for deleted nodes) lists them.
+- **Breaking: node listings are `NodeListingResponse` and `NodeVariantListingResponse`**
+  instead of `PaginatedNodeListing` and `NodeVariantListing`, the JSON bodies are unchanged.
+- **Node reads go through Neos' own security**, the content repository's subgraph of the
+  token's account, as the Neos backend reads them. The URI path segments of
+  `generateNodeUriPathSegment` and `getNodeUriPathSegment` come from Neos'
+  `NodeUriPathSegmentGenerator`: from the label if no text is given, in the language of the
+  node's origin.
+- **Descendants are found by the content repository's tree walk again**, as Neos does: the
+  faster lookup of 2.0.7 is gone with its direct database queries, large sites are slower
+  until the content repository is.
 
 ## [2.0.7] - 2026-11-26
 
