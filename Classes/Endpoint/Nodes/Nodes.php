@@ -12,11 +12,10 @@ use Neos\Api\Endpoint\Nodes\Domain\NodeQuery;
 use Neos\Api\Endpoint\Nodes\Domain\NodeRestoration;
 use Neos\Api\Endpoint\Nodes\Domain\NodeVariation;
 use Neos\Api\Endpoint\Nodes\Domain\PropertyValues;
-use Neos\Api\Endpoint\Nodes\Parameter\HierarchyFilter;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeTypeCriteria;
 use Neos\Api\Endpoint\Nodes\Parameter\PropertyCriteria;
-use Neos\Api\Endpoint\Nodes\Parameter\ReferenceFilter;
+use Neos\Api\Endpoint\Nodes\Parameter\ReferenceName;
 use Neos\Api\Endpoint\Nodes\Parameter\SearchTerm;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeCopy;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeCreate;
@@ -28,11 +27,11 @@ use Neos\Api\Endpoint\Nodes\RequestBody\NodeUriPathSegmentGenerate;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeVariantCreate;
 use Neos\Api\Endpoint\Nodes\Response\NodeCreatedResponse;
 use Neos\Api\Endpoint\Nodes\Response\NodeListingResponse;
+use Neos\Api\Endpoint\Nodes\Response\NodeReferenceListingResponse;
 use Neos\Api\Endpoint\Nodes\Response\NodeVariantListingResponse;
 use Neos\Api\Endpoint\Workspaces;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
-use Neos\Api\Shared\Parameter\IncludePaths;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Offset;
 use Neos\Api\Shared\Parameter\Sort;
@@ -104,16 +103,6 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final readonly class Nodes
 {
-    /**
-     * The include paths, as JSON:API's: a path includes the ones it goes through, children.references includes children
-     */
-    private const array INCLUDE_PATHS = ['references', 'references.node', 'children', 'children.references', 'children.hasChildren', 'variants', 'variants.references', 'ancestors', 'hasChildren'];
-
-    /**
-     * The include paths of listNodeVariants: variants have no variants, and their ancestors are the node's
-     */
-    private const array VARIANT_INCLUDE_PATHS = ['references', 'children', 'children.references'];
-
     public function __construct(
         private ContentRepositoryRegistry $contentRepositoryRegistry,
         private Security\Context $securityContext,
@@ -132,7 +121,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes',
         method: 'GET',
         summary: 'List nodes',
-        description: 'A page of the nodes in the workspace and dimension space point: with filterByHierarchy the nodes below a node (type childOf its direct child nodes, in their order unless sorted, type descendantOf all of them), with filterByReference the nodes that reference a node, a node once per reference. The two can\'t be combined, each is a query of its own. With filterByNodeAggregateId the nodes with these ids, in their order, all on one page unless limit is given, e.g. to read the labels of several nodes in one request: ids of nodes the workspace and dimension space point don\'t have, or the account may not read, are left out (no 404), filterByNodeType applies, filterByHierarchy, filterByReference, filterByProperty, search and sort can\'t be combined with it. Without any of them, all nodes of the workspace and dimension space point (below the root node Neos.Neos:Sites), the sites\' nodes included. filterByNodeType, filterByProperty and search narrow them down. sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. include, hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Hidden nodes are visible as in getNode.',
+        description: 'A page of the nodes in the workspace and dimension space point: all of them, below the root node Neos.Neos:Sites (the sites\' nodes included), by level, then position unless sorted. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Hidden nodes are visible as in getNode. With filterByNodeAggregateId the nodes with these ids instead, in their order, all on one page unless limit is given, e.g. to read the labels of several nodes in one request: ids of nodes the workspace and dimension space point don\'t have, or the account may not read, are left out (no 404), filterByNodeType applies, filterByProperty, search and sort can\'t be combined with it. The nodes below a node, its references and back references are listed by their own operations (listNodeChildren, listNodeDescendants, listNodeReferences, listNodeBackReferences).',
         operationId: 'listNodes',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -144,16 +133,12 @@ final readonly class Nodes
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
         Schema\DimensionSpacePoint $dimensionSpacePoint,
-        #[Parameter(in: 'query', description: 'The nodes below a node: filterByHierarchy[type] childOf (its direct child nodes) or descendantOf (all nodes below it) and filterByHierarchy[nodeAggregateId]. Not with filterByReference')]
-        ?HierarchyFilter $filterByHierarchy = null,
-        #[Parameter(in: 'query', description: 'The nodes that reference a node: filterByReference[nodeAggregateId], optionally filterByReference[name] for the references of that name only. Not with filterByHierarchy')]
-        ?ReferenceFilter $filterByReference = null,
         #[Parameter(in: 'query', description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
         ?NodeTypeCriteria $filterByNodeType = null,
-        #[Parameter(in: 'query', description: 'The nodes with these aggregate ids, comma-separated, at most 100, in their order (all on one page unless limit is given), the ones not found or not readable left out. Not with filterByHierarchy, filterByReference, filterByProperty, search or sort')]
-        ?NodeAggregateIds $filterByNodeAggregateId = null,
         #[Parameter(in: 'query', description: 'Only nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
         ?PropertyCriteria $filterByProperty = null,
+        #[Parameter(in: 'query', description: 'The nodes with these aggregate ids, comma-separated, at most 100, in their order (all on one page unless limit is given), the ones not found or not readable left out. Not with filterByProperty, search or sort')]
+        ?NodeAggregateIds $filterByNodeAggregateId = null,
         #[Parameter(in: 'query', description: 'Only nodes with a property containing this text')]
         ?SearchTerm $search = null,
         #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
@@ -162,9 +147,7 @@ final readonly class Nodes
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted (with filterByNodeAggregateId as many as it has), 100 at most')]
         ?Limit $limit = null,
-        #[Parameter(in: 'query', description: 'What to include beyond each node\'s own fields, comma-separated: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren')]
-        ?IncludePaths $include = null,
-        #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted')]
+        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
         ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
@@ -172,15 +155,7 @@ final readonly class Nodes
         $offset ??= Offset::none();
         // all the nodes asked for by their ids on one page, unless a limit says otherwise
         $limit ??= $filterByNodeAggregateId !== null ? Limit::fromInteger(count($filterByNodeAggregateId->toNodeAggregateIds())) : Limit::default();
-        $include ??= IncludePaths::none();
-        $unsupported = $include->unsupported(self::INCLUDE_PATHS);
-        if ($unsupported !== []) {
-            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', self::INCLUDE_PATHS)));
-        }
-        if ($filterByHierarchy !== null && $filterByReference !== null) {
-            return BadRequestResponse::because('filterByHierarchy and filterByReference can\'t be combined');
-        }
-        $combinedWithIds = array_keys(array_filter(['filterByHierarchy' => $filterByHierarchy, 'filterByReference' => $filterByReference, 'filterByProperty' => $filterByProperty, 'search' => $search, 'sort' => $sort]));
+        $combinedWithIds = array_keys(array_filter(['filterByProperty' => $filterByProperty, 'search' => $search, 'sort' => $sort]));
         if ($filterByNodeAggregateId !== null && $combinedWithIds !== []) {
             return BadRequestResponse::because(sprintf('filterByNodeAggregateId can\'t be combined with %s', implode(', ', $combinedWithIds)));
         }
@@ -217,8 +192,16 @@ final readonly class Nodes
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
+        $nodeTypeManager = $contentRepository->getNodeTypeManager();
+        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
+        }
+        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
+        }
+        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
         $workspace = $workspaceName->toWorkspaceName();
@@ -232,43 +215,26 @@ final readonly class Nodes
             // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
             $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
         }
-        $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
+        $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
+        if ($filterByNodeAggregateId !== null) {
+            [$nodes, $total] = $query->findByNodeAggregateIds($filterByNodeAggregateId, $subgraph, $nodeTypeManager);
+            return NodeListingResponse::from($nodes, $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
         }
-        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
+        // the whole workspace: all nodes below the root of the sites
+        $sitesNode = $subgraph->findRootNodeByType(NodeTypeNameFactory::forSites());
+        if ($sitesNode === null) {
+            return NotFoundResponse::because(sprintf('There is no root node %s in the workspace %s', NodeTypeNameFactory::NAME_SITES, $workspace->value));
         }
-        $query = NodeQuery::create($filterByHierarchy, $filterByReference, $nodeTypes, $filterByNodeAggregateId, $propertyValue, $search, $sort, $offset, $limit);
-        if ($query->selectsByNodeAggregateId()) {
-            $found = $query->findByNodeAggregateIds($subgraph, $nodeTypeManager);
-        } else {
-            $entryPointId = $query->entryPoint();
-            if ($entryPointId !== null) {
-                $entryPoint = $subgraph->findNodeById($entryPointId->toNodeAggregateId());
-                if ($entryPoint === null) {
-                    return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $entryPointId->value, $workspace->value, $point->toJson()));
-                }
-            } else {
-                // the whole workspace: all nodes below the root of the sites
-                $entryPoint = $subgraph->findRootNodeByType(NodeTypeNameFactory::forSites());
-                if ($entryPoint === null) {
-                    return NotFoundResponse::because(sprintf('There is no root node %s in the workspace %s', NodeTypeNameFactory::NAME_SITES, $workspace->value));
-                }
-            }
-            $found = $query->find($entryPoint, $subgraph);
-        }
-        [$nodes, $total] = $found;
-        return NodeListingResponse::from($nodes, $total, ListingLinks::for($request, $offset, $limit, $total), $include, $hasChildrenOf);
+        $filter = $query->descendantNodesFilter();
+        $total = $subgraph->countDescendantNodes($sitesNode->aggregateId, ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter));
+        return NodeListingResponse::from($subgraph->findDescendantNodes($sitesNode->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes',
         method: 'POST',
         summary: 'Create a node',
-        description: 'Creates a node of the node type below the parent in the workspace, with the dimension space point as its origin (CreateNodeAggregateWithNode): before the succeeding sibling, else as the parent\'s last child, with the given aggregate id, else a new one. The properties are set as for updateNodeProperties, over the node type\'s defaults, a document without uriPathSegment gets one from its title as in the Neos backend. The references are set as for updateNodeReferences right after the node is created: if they can\'t be (e.g. an unknown target), it\'s a 422 and the node stays without them. Tethered child nodes (e.g. a page\'s main collection) are created with it, with the ids of tetheredDescendantNodeAggregateIds by node path, else new ones: a client that knows them in advance can create content in them right away. A path the node type has no tethered descendant at, or an id given twice or the node\'s own, is a 422. An unknown, abstract or root node type, one the parent doesn\'t allow below it, a sibling that isn\'t a child of the parent or properties that can\'t be written are a 422, an aggregate id that is taken a 409. Whether the account may create the node there is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the new node as getNode returns it without include.',
+        description: 'Creates a node of the node type below the parent in the workspace, with the dimension space point as its origin (CreateNodeAggregateWithNode): before the succeeding sibling, else as the parent\'s last child, with the given aggregate id, else a new one. The properties are set as for updateNodeProperties, over the node type\'s defaults, a document without uriPathSegment gets one from its title as in the Neos backend. The references are set as for updateNodeReferences right after the node is created: if they can\'t be (e.g. an unknown target), it\'s a 422 and the node stays without them. Tethered child nodes (e.g. a page\'s main collection) are created with it, with the ids of tetheredDescendantNodeAggregateIds by node path, else new ones: a client that knows them in advance can create content in them right away. A path the node type has no tethered descendant at, or an id given twice or the node\'s own, is a 422. An unknown, abstract or root node type, one the parent doesn\'t allow below it, a sibling that isn\'t a child of the parent or properties that can\'t be written are a 422, an aggregate id that is taken a 409. Whether the account may create the node there is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the new node as getNode returns it.',
         operationId: 'createNode',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_CREATE],
@@ -398,7 +364,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}',
         method: 'GET',
         summary: 'Get a node',
-        description: 'A node in the workspace and dimension space point with its properties and what is included: with include=references its references, with children its direct child nodes in their order, with variants the node in its other origin dimension space points (its content variants, not the points that only fall back to it), in the order of the content dimensions, with ancestors the nodes above it up to its site node, nearest first (the parent first, the content repository\'s root left out), e.g. for a breadcrumb: the labels of the documents among them, reversed, with hasChildren whether it has child nodes (of the node types of hasChildrenOfNodeType), e.g. for a tree. children.references and variants.references include their references as well, children.hasChildren whether the children have child nodes, references.node the referenced nodes in the references. Hidden nodes are visible to accounts that may see them in every workspace, live included, as in the Neos backend; isHidden tells them apart. Deleted nodes (soft removed, tagged removed, until the deletion is published and the grace period is over) are only found with includeRemoved, e.g. for a trash, so are the ones below and above them in what is included; their tags or inheritedTags contain removed. The account\'s node privileges apply as always.',
+        description: 'A node in the workspace and dimension space point with its properties and whether it has child nodes (of the node types of hasChildrenOfNodeType), e.g. for a tree. What is related to it has operations of its own: listNodeChildren, listNodeDescendants, listNodeAncestors, listNodeReferences, listNodeBackReferences, listNodeVariants. Hidden nodes are visible to accounts that may see them in every workspace, live included, as in the Neos backend; isHidden tells them apart. Deleted nodes (soft removed, tagged removed, until the deletion is published and the grace period is over) are only found with includeRemoved, e.g. for a trash; their tags or inheritedTags contain removed. The account\'s node privileges apply as always.',
         operationId: 'getNode',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -410,18 +376,11 @@ final readonly class Nodes
         Schema\NodeAggregateId $nodeAggregateId,
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
         Schema\DimensionSpacePoint $dimensionSpacePoint,
-        #[Parameter(in: 'query', description: 'What to include beyond the node\'s own fields, comma-separated: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren')]
-        ?IncludePaths $include = null,
-        #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType of listNodes. All if omitted. Unknown node types are a 400')]
+        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType of listNodes. All if omitted. Unknown node types are a 400')]
         ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), e.g. for a trash, false if omitted')]
         bool $includeRemoved = false,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        $include ??= IncludePaths::none();
-        $unsupported = $include->unsupported(self::INCLUDE_PATHS);
-        if ($unsupported !== []) {
-            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', self::INCLUDE_PATHS)));
-        }
         try {
             $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
         } catch (\InvalidArgumentException $exception) {
@@ -463,14 +422,516 @@ final readonly class Nodes
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
         }
-        return Schema\Node::from($node, $include, $hasChildrenOf);
+        return Schema\Node::from($node, $hasChildrenOf);
+    }
+
+    #[Operation(
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/children',
+        method: 'GET',
+        summary: 'List the child nodes of a node',
+        description: 'A page of the direct child nodes of the node in the workspace and dimension space point, in their order unless sorted, e.g. for a tree. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Hidden nodes are visible as in getNode.',
+        operationId: 'listNodeChildren',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
+        ],
+    )]
+    public function listChildren(
+        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
+        ServerRequestInterface $request,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'Only child nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        ?NodeTypeCriteria $filterByNodeType = null,
+        #[Parameter(in: 'query', description: 'Only child nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
+        ?PropertyCriteria $filterByProperty = null,
+        #[Parameter(in: 'query', description: 'Only child nodes with a property containing this text')]
+        ?SearchTerm $search = null,
+        #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
+        ?Sort $sort = null,
+        #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
+        ?Offset $offset = null,
+        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
+        ?Limit $limit = null,
+        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
+        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
+        #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
+        bool $includeRemoved = false,
+    ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
+        $offset ??= Offset::none();
+        $limit ??= Limit::default();
+        $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
+        if ($unsupportedSortFields !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
+        }
+        try {
+            $propertyValue = $filterByProperty !== null ? PropertyValueCriteriaParser::parse($filterByProperty->value) : null;
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
+            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
+        }
+        // the parameters' syntax first, a 400 before anything is looked up
+        try {
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
+        }
+        $nodeTypeManager = $contentRepository->getNodeTypeManager();
+        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
+        }
+        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
+        }
+        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
+            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+        }
+        $workspace = $workspaceName->toWorkspaceName();
+        try {
+            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            // the same 404 for a workspace the account may not read, so workspaces can't be probed
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
+        }
+        if ($includeRemoved) {
+            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
+            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+        }
+        $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
+        if ($node === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+        }
+        $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
+        $filter = $query->childNodesFilter();
+        $total = $subgraph->countChildNodes($node->aggregateId, ContentGraph\Filter\CountChildNodesFilter::fromFindChildNodesFilter($filter));
+        return NodeListingResponse::from($subgraph->findChildNodes($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+    }
+
+    #[Operation(
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/descendants',
+        method: 'GET',
+        summary: 'List the descendant nodes of a node',
+        description: 'A page of all nodes below the node in the workspace and dimension space point, by level, then position (the second child of one node after the first child of another) unless sorted, then by level and position. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Hidden nodes are visible as in getNode.',
+        operationId: 'listNodeDescendants',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
+        ],
+    )]
+    public function listDescendants(
+        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
+        ServerRequestInterface $request,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'Only descendant nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        ?NodeTypeCriteria $filterByNodeType = null,
+        #[Parameter(in: 'query', description: 'Only descendant nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
+        ?PropertyCriteria $filterByProperty = null,
+        #[Parameter(in: 'query', description: 'Only descendant nodes with a property containing this text')]
+        ?SearchTerm $search = null,
+        #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
+        ?Sort $sort = null,
+        #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
+        ?Offset $offset = null,
+        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
+        ?Limit $limit = null,
+        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
+        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
+        #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
+        bool $includeRemoved = false,
+    ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
+        $offset ??= Offset::none();
+        $limit ??= Limit::default();
+        $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
+        if ($unsupportedSortFields !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
+        }
+        try {
+            $propertyValue = $filterByProperty !== null ? PropertyValueCriteriaParser::parse($filterByProperty->value) : null;
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
+            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
+        }
+        // the parameters' syntax first, a 400 before anything is looked up
+        try {
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
+        }
+        $nodeTypeManager = $contentRepository->getNodeTypeManager();
+        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
+        }
+        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
+        }
+        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
+            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+        }
+        $workspace = $workspaceName->toWorkspaceName();
+        try {
+            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            // the same 404 for a workspace the account may not read, so workspaces can't be probed
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
+        }
+        if ($includeRemoved) {
+            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
+            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+        }
+        $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
+        if ($node === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+        }
+        $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
+        $filter = $query->descendantNodesFilter();
+        $total = $subgraph->countDescendantNodes($node->aggregateId, ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter));
+        return NodeListingResponse::from($subgraph->findDescendantNodes($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+    }
+
+    #[Operation(
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/ancestors',
+        method: 'GET',
+        summary: 'List the ancestor nodes of a node',
+        description: 'A page of the nodes above the node in the workspace and dimension space point up to its site node, nearest first (the parent first, the content repository\'s root left out), e.g. for a breadcrumb: the labels of the documents among them, reversed. filterByNodeType narrows them down, offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node.',
+        operationId: 'listNodeAncestors',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
+        ],
+    )]
+    public function listAncestors(
+        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
+        ServerRequestInterface $request,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'Only ancestor nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        ?NodeTypeCriteria $filterByNodeType = null,
+        #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
+        ?Offset $offset = null,
+        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
+        ?Limit $limit = null,
+        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
+        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
+        #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
+        bool $includeRemoved = false,
+    ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
+        $offset ??= Offset::none();
+        $limit ??= Limit::default();
+        try {
+            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
+            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
+        }
+        // the parameters' syntax first, a 400 before anything is looked up
+        try {
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
+        }
+        $nodeTypeManager = $contentRepository->getNodeTypeManager();
+        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
+        }
+        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
+        }
+        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
+            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+        }
+        $workspace = $workspaceName->toWorkspaceName();
+        try {
+            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            // the same 404 for a workspace the account may not read, so workspaces can't be probed
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
+        }
+        if ($includeRemoved) {
+            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
+            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+        }
+        $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
+        if ($node === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+        }
+        $query = NodeQuery::create($nodeTypes, null, null, null, $offset, $limit);
+        $ancestors = array_values(array_filter(
+            iterator_to_array($subgraph->findAncestorNodes($node->aggregateId, $query->ancestorNodesFilter()), false),
+            static fn (ContentGraph\Node $ancestor) => !$ancestor->classification->isRoot(),
+        ));
+        $total = count($ancestors);
+        return NodeListingResponse::from($query->page($ancestors), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+    }
+
+    #[Operation(
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/references',
+        method: 'GET',
+        summary: 'List the references of a node',
+        description: 'A page of the references of the node in the workspace and dimension space point: each referenced node with the name and the properties of its reference, by name, then in their order unless sorted. filterByName lists the ones of that name only. filterByNodeType, filterByProperty and search narrow down the nodes, sort sorts by them: properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Only the nodes the account may read are listed.',
+        operationId: 'listNodeReferences',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
+        ],
+    )]
+    public function listReferences(
+        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
+        ServerRequestInterface $request,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'Only the references of this name')]
+        ?ReferenceName $filterByName = null,
+        #[Parameter(in: 'query', description: 'Only referenced nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        ?NodeTypeCriteria $filterByNodeType = null,
+        #[Parameter(in: 'query', description: 'Only referenced nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
+        ?PropertyCriteria $filterByProperty = null,
+        #[Parameter(in: 'query', description: 'Only referenced nodes with a property containing this text')]
+        ?SearchTerm $search = null,
+        #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
+        ?Sort $sort = null,
+        #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
+        ?Offset $offset = null,
+        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
+        ?Limit $limit = null,
+        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
+        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
+        #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
+        bool $includeRemoved = false,
+    ): NodeReferenceListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
+        $offset ??= Offset::none();
+        $limit ??= Limit::default();
+        $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
+        if ($unsupportedSortFields !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
+        }
+        try {
+            $propertyValue = $filterByProperty !== null ? PropertyValueCriteriaParser::parse($filterByProperty->value) : null;
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
+            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
+        }
+        // the parameters' syntax first, a 400 before anything is looked up
+        try {
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
+        }
+        $nodeTypeManager = $contentRepository->getNodeTypeManager();
+        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
+        }
+        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
+        }
+        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
+            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+        }
+        $workspace = $workspaceName->toWorkspaceName();
+        try {
+            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            // the same 404 for a workspace the account may not read, so workspaces can't be probed
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
+        }
+        if ($includeRemoved) {
+            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
+            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+        }
+        $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
+        if ($node === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+        }
+        $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
+        $filter = $query->referencesFilter($filterByName);
+        $total = $subgraph->countReferences($node->aggregateId, ContentGraph\Filter\CountReferencesFilter::fromFindReferencesFilter($filter));
+        return NodeReferenceListingResponse::from($subgraph->findReferences($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
+    }
+
+    #[Operation(
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/backreferences',
+        method: 'GET',
+        summary: 'List the back references of a node',
+        description: 'A page of the back references of the node in the workspace and dimension space point: the nodes that reference it, a node once per reference, each with the name and the properties of the reference, by name unless sorted. filterByName lists the ones of that name only. filterByNodeType, filterByProperty and search narrow down the nodes, sort sorts by them: properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Only the nodes the account may read are listed.',
+        operationId: 'listNodeBackReferences',
+        security: [
+            ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
+        ],
+    )]
+    public function listBackReferences(
+        ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
+        ServerRequestInterface $request,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
+        #[Parameter(in: 'query', description: 'Only the references of this name')]
+        ?ReferenceName $filterByName = null,
+        #[Parameter(in: 'query', description: 'Only referencing nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        ?NodeTypeCriteria $filterByNodeType = null,
+        #[Parameter(in: 'query', description: 'Only referencing nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
+        ?PropertyCriteria $filterByProperty = null,
+        #[Parameter(in: 'query', description: 'Only referencing nodes with a property containing this text')]
+        ?SearchTerm $search = null,
+        #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
+        ?Sort $sort = null,
+        #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
+        ?Offset $offset = null,
+        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
+        ?Limit $limit = null,
+        #[Parameter(in: 'query', description: 'Only child nodes of these node types count for hasChildren, comma-separated, a ! in front excludes a type, as filterByNodeType. All if omitted. Unknown node types are a 400')]
+        ?NodeTypeCriteria $hasChildrenOfNodeType = null,
+        #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
+        bool $includeRemoved = false,
+    ): NodeReferenceListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
+        $offset ??= Offset::none();
+        $limit ??= Limit::default();
+        $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
+        if ($unsupportedSortFields !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
+        }
+        try {
+            $propertyValue = $filterByProperty !== null ? PropertyValueCriteriaParser::parse($filterByProperty->value) : null;
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
+            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
+        }
+        // the parameters' syntax first, a 400 before anything is looked up
+        try {
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+        } catch (ContentRepositoryNotFoundException) {
+            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
+        }
+        $nodeTypeManager = $contentRepository->getNodeTypeManager();
+        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
+        }
+        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
+        }
+        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
+            return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
+        }
+        $workspace = $workspaceName->toWorkspaceName();
+        try {
+            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            // the same 404 for a workspace the account may not read, so workspaces can't be probed
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
+        }
+        if ($includeRemoved) {
+            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
+            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+        }
+        $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
+        if ($node === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+        }
+        $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
+        $filter = $query->backReferencesFilter($filterByName);
+        $total = $subgraph->countBackReferences($node->aggregateId, ContentGraph\Filter\CountBackReferencesFilter::fromFindBackReferencesFilter($filter));
+        return NodeReferenceListingResponse::from($subgraph->findBackReferences($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total), $hasChildrenOf);
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/properties',
         method: 'PATCH',
         summary: 'Change the properties of a node',
-        description: 'Sets the given properties of the node in the workspace and dimension space point (SetNodeProperties) and leaves the others as they are, null unsets one. The body is the properties by name, the response the node as getNode returns it without include. Properties the node type doesn\'t declare or values that don\'t fit their type are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node in the workspace is up to its workspace roles and node privileges (else a 403), as in the Neos backend.',
+        description: 'Sets the given properties of the node in the workspace and dimension space point (SetNodeProperties) and leaves the others as they are, null unsets one. The body is the properties by name, the response the node as getNode returns it. Properties the node type doesn\'t declare or values that don\'t fit their type are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node in the workspace is up to its workspace roles and node privileges (else a 403), as in the Neos backend.',
         operationId: 'updateNodeProperties',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -550,7 +1011,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/uripathsegment',
         method: 'POST',
         summary: 'Generate the URI path segment of a document',
-        description: 'Sets the uriPathSegment property of the document in the workspace and dimension space point to one generated from the text, else from its label (usually its title), as the Neos backend\'s "sync" button does (NodeUriPathSegmentGenerator): transliterated in the language of the node\'s origin, the dimension space point whose content it shows (ä becomes ae in German), lowercase, with dashes. Not unique among its siblings, the backend\'s isn\'t either. Like updateNodeProperties otherwise, the response is the node as getNode returns it without include. A node that isn\'t a document with a uriPathSegment property or nothing to generate it from (e.g. a text "!!!") is a 422.',
+        description: 'Sets the uriPathSegment property of the document in the workspace and dimension space point to one generated from the text, else from its label (usually its title), as the Neos backend\'s "sync" button does (NodeUriPathSegmentGenerator): transliterated in the language of the node\'s origin, the dimension space point whose content it shows (ä becomes ae in German), lowercase, with dashes. Not unique among its siblings, the backend\'s isn\'t either. Like updateNodeProperties otherwise, the response is the node as getNode returns it. A node that isn\'t a document with a uriPathSegment property or nothing to generate it from (e.g. a text "!!!") is a 422.',
         operationId: 'generateNodeUriPathSegment',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -702,7 +1163,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/references',
         method: 'PATCH',
         summary: 'Change the references of a node',
-        description: 'Sets the given references of the node in the workspace and dimension space point (SetNodeReferences): each name\'s list replaces all of its references, in its order, an empty list removes them, the names left out stay as they are. The body is the references by name as Node has them, e.g. {"relatedPages": [{"nodeAggregateId": "…"}]}, a reference\'s properties are optional and in the form of node properties. References the node type doesn\'t declare, targets that don\'t exist or aren\'t in the dimension space point, ones the reference doesn\'t allow (its node types or maxItems), or properties that can\'t be written are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node with its references, as getNode returns it with include=references.',
+        description: 'Sets the given references of the node in the workspace and dimension space point (SetNodeReferences): each name\'s list replaces all of its references, in its order, an empty list removes them, the names left out stay as they are. The body is the references by name as Node has them, e.g. {"relatedPages": [{"nodeAggregateId": "…"}]}, a reference\'s properties are optional and in the form of node properties. References the node type doesn\'t declare, targets that don\'t exist or aren\'t in the dimension space point, ones the reference doesn\'t allow (its node types or maxItems), or properties that can\'t be written are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it, listNodeReferences lists its references.',
         operationId: 'updateNodeReferences',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -773,7 +1234,7 @@ final readonly class Nodes
         }
         $changed = $subgraph->findNodeById($node->aggregateId);
         return $changed !== null
-            ? Schema\Node::from($changed, IncludePaths::fromString('references'))
+            ? Schema\Node::from($changed)
             : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
     }
 
@@ -845,7 +1306,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/tags/{tag}',
         method: 'PUT',
         summary: 'Tag a node',
-        description: 'Tags the node and everything below it in the workspace and dimension space point and the points that fall back to it (TagSubtree), as the Neos backend does: disabled hides it (isHidden), other tags may be matched by node privileges. Nothing happens if the node has the tag already. removed is a 422, deleteNode removes nodes. disabled on a tethered node (e.g. a page\'s main collection) is a 422. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it without include.',
+        description: 'Tags the node and everything below it in the workspace and dimension space point and the points that fall back to it (TagSubtree), as the Neos backend does: disabled hides it (isHidden), other tags may be matched by node privileges. Nothing happens if the node has the tag already. removed is a 422, deleteNode removes nodes. disabled on a tethered node (e.g. a page\'s main collection) is a 422. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it.',
         operationId: 'tagNode',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -909,7 +1370,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/tags/{tag}',
         method: 'DELETE',
         summary: 'Untag a node',
-        description: 'Removes the tag from the node and everything below it in the workspace and dimension space point and the points that fall back to it (UntagSubtree), as the Neos backend does: untagging disabled shows it again. A tag the node doesn\'t have itself is a 404, also one it only inherits from an ancestor (inheritedTags), untag that one instead. removed is a 422: removed nodes aren\'t found, restoreNode restores them. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it without include.',
+        description: 'Removes the tag from the node and everything below it in the workspace and dimension space point and the points that fall back to it (UntagSubtree), as the Neos backend does: untagging disabled shows it again. A tag the node doesn\'t have itself is a 404, also one it only inherits from an ancestor (inheritedTags), untag that one instead. removed is a 422: removed nodes aren\'t found, restoreNode restores them. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it.',
         operationId: 'untagNode',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -1027,7 +1488,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/nodetype',
         method: 'PUT',
         summary: 'Change the node type of a node',
-        description: 'Changes the node type of the node in the workspace, in all of its dimension space points (ChangeNodeAggregateType), as the Neos backend does: properties the new node type doesn\'t declare are removed, its defaults are set for the ones the node doesn\'t have, its tethered child nodes are created, and child nodes it doesn\'t allow are deleted as with deleteNode (soft, restoreNode restores them). The same node type changes nothing. An unknown, abstract or root node type, one the parent doesn\'t allow, or a root or tethered node (e.g. a page\'s main collection) are a 422, a child node with the name of one of the new type\'s tethered child nodes a 409. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node in the dimension space point as getNode returns it without include.',
+        description: 'Changes the node type of the node in the workspace, in all of its dimension space points (ChangeNodeAggregateType), as the Neos backend does: properties the new node type doesn\'t declare are removed, its defaults are set for the ones the node doesn\'t have, its tethered child nodes are created, and child nodes it doesn\'t allow are deleted as with deleteNode (soft, restoreNode restores them). The same node type changes nothing. An unknown, abstract or root node type, one the parent doesn\'t allow, or a root or tethered node (e.g. a page\'s main collection) are a 422, a child node with the name of one of the new type\'s tethered child nodes a 409. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node in the dimension space point as getNode returns it.',
         operationId: 'changeNodeType',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -1101,7 +1562,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/move',
         method: 'POST',
         summary: 'Move a node',
-        description: 'Moves the node with everything below it in the workspace (MoveNodeAggregate), as the Neos backend does: below parentNodeAggregateId as its last child, or before succeedingSiblingNodeAggregateId (below its parent, or below parentNodeAggregateId if given, of which it must be a child). In other dimension space points the node type\'s options.moveNodeStrategy decides: gatherAll (Neos\' default for documents, and if there is none) moves all of its variants, scatter (for content) only the one in this very point, not even in the points that fall back to it (e.g. en_UK showing en_US), gatherSpecializations the ones in this point and its specializations. Neither parent nor sibling is a 400, an unknown one a 404. A root or tethered node, a parent that doesn\'t allow the node, one inside the node itself, or a sibling that isn\'t a child of the parent are a 422, a parent that isn\'t in all the points to move in or has a child of the same name a 409. Whether the account may move the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it without include.',
+        description: 'Moves the node with everything below it in the workspace (MoveNodeAggregate), as the Neos backend does: below parentNodeAggregateId as its last child, or before succeedingSiblingNodeAggregateId (below its parent, or below parentNodeAggregateId if given, of which it must be a child). In other dimension space points the node type\'s options.moveNodeStrategy decides: gatherAll (Neos\' default for documents, and if there is none) moves all of its variants, scatter (for content) only the one in this very point, not even in the points that fall back to it (e.g. en_UK showing en_US), gatherSpecializations the ones in this point and its specializations. Neither parent nor sibling is a 400, an unknown one a 404. A root or tethered node, a parent that doesn\'t allow the node, one inside the node itself, or a sibling that isn\'t a child of the parent are a 422, a parent that isn\'t in all the points to move in or has a child of the same name a 409. Whether the account may move the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it.',
         operationId: 'moveNode',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -1189,7 +1650,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/variants',
         method: 'GET',
         summary: 'List the variants of a node',
-        description: 'The node in each dimension space point it has a variant of its own in (not the points that only fall back to one), each read in its point, in the order of the content dimensions: all of them, unlike getNode\'s include=variants, which are the others. Variants the account may not read are left out, a node without any it may read is a 404. meta.coveredDimensionSpacePoints are all points the node is shown in, its variants\' and the ones that fall back to them (e.g. en_UK showing en_US), in which the account may read it, in the order of the content dimensions. include works as in getNode, for each variant. Hidden nodes are visible as in getNode.',
+        description: 'The node in each dimension space point it has a variant of its own in (not the points that only fall back to one), each read in its point, in the order of the content dimensions: all of them, the node\'s own included. Variants the account may not read are left out, a node without any it may read is a 404. meta.coveredDimensionSpacePoints are all points the node is shown in, its variants\' and the ones that fall back to them (e.g. en_UK showing en_US), in which the account may read it, in the order of the content dimensions. Hidden nodes are visible as in getNode.',
         operationId: 'listNodeVariants',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -1199,14 +1660,7 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'What to include beyond each variant\'s own fields, comma-separated: references, children, children.references')]
-        ?IncludePaths $include = null,
     ): NodeVariantListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        $include ??= IncludePaths::none();
-        $unsupported = $include->unsupported(self::VARIANT_INCLUDE_PATHS);
-        if ($unsupported !== []) {
-            return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', self::VARIANT_INCLUDE_PATHS)));
-        }
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
         } catch (ContentRepositoryNotFoundException) {
@@ -1240,14 +1694,14 @@ final readonly class Nodes
         if ($variants === []) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s', $nodeAggregateId->value, $workspace->value));
         }
-        return NodeVariantListingResponse::from($variants, $covered, $include);
+        return NodeVariantListingResponse::from($variants, $covered);
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/variants',
         method: 'POST',
         summary: 'Create a variant of a node',
-        description: 'Copies the node as read in the workspace and dimension space point (its origin\'s content, e.g. en_US for a node shining through in en_UK) to the dimension space point of the body, a variant of its own there (CreateNodeVariant), as the Neos backend does: its tethered child nodes are varied with it, and so are its ancestors that aren\'t in that point yet (as when translating a document), top-down, so it has a parent there. A tethered node is varied with its nearest ancestor that isn\'t tethered. With copyContent, the content below it (not documents) is varied as well. Each variant is a command of its own, if one fails, the ones before it stay. A body dimensionSpacePoint that is invalid or not one of the content repository is a 422, a node that has a variant in that point already a 409, a root node a 422. Whether the account may create the variants is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node in the new point as getNode returns it without include.',
+        description: 'Copies the node as read in the workspace and dimension space point (its origin\'s content, e.g. en_US for a node shining through in en_UK) to the dimension space point of the body, a variant of its own there (CreateNodeVariant), as the Neos backend does: its tethered child nodes are varied with it, and so are its ancestors that aren\'t in that point yet (as when translating a document), top-down, so it has a parent there. A tethered node is varied with its nearest ancestor that isn\'t tethered. With copyContent, the content below it (not documents) is varied as well. Each variant is a command of its own, if one fails, the ones before it stay. A body dimensionSpacePoint that is invalid or not one of the content repository is a 422, a node that has a variant in that point already a 409, a root node a 422. Whether the account may create the variants is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node in the new point as getNode returns it.',
         operationId: 'createNodeVariant',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_CREATE],
@@ -1323,7 +1777,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/copy',
         method: 'POST',
         summary: 'Copy a node',
-        description: 'Copies the node as read in the workspace and dimension space point, with everything below it, below the parent of the body in the workspace, as the Neos backend\'s paste does (Neos\' NodeDuplicationService): as the parent\'s last child or before succeedingSiblingNodeAggregateId, in targetDimensionSpacePoint (its origin, the point the node is read in if omitted), with new aggregate ids, its properties, references and tags (e.g. disabled). A copied document gets the uriPathSegment of the original, with -1, -2, … if a sibling has it already. Each node is a command of its own, if one fails, the ones before it stay. A parent or sibling that isn\'t in the target point (or that the account may not read), a sibling that isn\'t a child of the parent, a parent that doesn\'t allow the node, or a body targetDimensionSpacePoint that is invalid or not one of the content repository are a 422, a copy that conflicts with what is there (e.g. a node name taken, tethered nodes that can\'t be copied alone) a 409. Whether the account may create the nodes is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the copy as getNode returns it without include, in the target point.',
+        description: 'Copies the node as read in the workspace and dimension space point, with everything below it, below the parent of the body in the workspace, as the Neos backend\'s paste does (Neos\' NodeDuplicationService): as the parent\'s last child or before succeedingSiblingNodeAggregateId, in targetDimensionSpacePoint (its origin, the point the node is read in if omitted), with new aggregate ids, its properties, references and tags (e.g. disabled). A copied document gets the uriPathSegment of the original, with -1, -2, … if a sibling has it already. Each node is a command of its own, if one fails, the ones before it stay. A parent or sibling that isn\'t in the target point (or that the account may not read), a sibling that isn\'t a child of the parent, a parent that doesn\'t allow the node, or a body targetDimensionSpacePoint that is invalid or not one of the content repository are a 422, a copy that conflicts with what is there (e.g. a node name taken, tethered nodes that can\'t be copied alone) a 409. Whether the account may create the nodes is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the copy as getNode returns it, in the target point.',
         operationId: 'copyNode',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_CREATE],

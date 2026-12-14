@@ -15,7 +15,7 @@ use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 final readonly class AssetUsage implements ProvidesSchema
 {
     /**
-     * @param Node $node the node, read in the workspace and dimension space point it uses the asset in, as getNode returns it without include
+     * @param Node $node the node, read in the workspace and dimension space point it uses the asset in, as getNode returns it
      * @param Node|null $documentNode the document the node is in (the node itself for a document), null if there is none the account may read
      */
     public function __construct(

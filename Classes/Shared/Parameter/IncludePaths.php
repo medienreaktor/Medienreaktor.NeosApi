@@ -50,21 +50,6 @@ final readonly class IncludePaths implements ProvidesSchema
     }
 
     /**
-     * The paths below the path, for the resources it includes: below('children') of
-     * children.references,children.hasChildren is references,hasChildren
-     */
-    public function below(string $path): self
-    {
-        $below = [];
-        foreach ($this->paths() as $included) {
-            if (str_starts_with($included, $path . '.')) {
-                $below[] = substr($included, strlen($path) + 1);
-            }
-        }
-        return new self(implode(',', $below));
-    }
-
-    /**
      * The paths the resource can't include, none if it can include them all
      *
      * @param list<string> $supported

@@ -4,12 +4,9 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Nodes\Domain;
 
-use Neos\Api\Endpoint\Nodes\Parameter\HierarchyFilter;
-use Neos\Api\Endpoint\Nodes\Parameter\HierarchyFilterType;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
-use Neos\Api\Endpoint\Nodes\Parameter\ReferenceFilter;
+use Neos\Api\Endpoint\Nodes\Parameter\ReferenceName;
 use Neos\Api\Endpoint\Nodes\Parameter\SearchTerm;
-use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Offset;
 use Neos\Api\Shared\Parameter\Sort;
@@ -20,10 +17,9 @@ use Neos\ContentRepository\Core\Projection\ContentGraph\Filter;
 use Neos\ContentRepository\Core\SharedModel\Node\PropertyName;
 
 /**
- * The query of listNodes in the content repository's terms: the filters, search, sort, offset and limit of the request as the
- * filter of the subgraph query its entry point needs, the child nodes or descendant nodes (filterByHierarchy), the back
- * references (filterByReference), descendant nodes without an entry point. filterByNodeAggregateId is a query of its own,
- * the nodes looked up one by one (findByNodeAggregateIds())
+ * The filters, search, sort, offset and limit of a node listing in the content repository's terms: the filter of the
+ * subgraph query each listing needs (child nodes, descendant nodes, ancestor nodes, references, back references), or
+ * the nodes looked up one by one by their ids (findByNodeAggregateIds())
  */
 final readonly class NodeQuery
 {
@@ -38,29 +34,21 @@ final readonly class NodeQuery
     ];
 
     private function __construct(
-        private ?HierarchyFilter $hierarchy,
-        private ?ReferenceFilter $reference,
-        private ?NodeAggregateIds $nodeAggregateIds,
         private ?Filter\NodeType\NodeTypeCriteria $nodeTypes,
         private ?Filter\SearchTerm\SearchTerm $searchTerm,
         private ?Filter\PropertyValue\Criteria\PropertyValueCriteriaInterface $propertyValue,
         private ?Filter\Ordering\Ordering $ordering,
-        private Filter\Pagination\Pagination $pagination,
         private Offset $offset,
         private Limit $limit,
     ) {
     }
 
     /**
-     * The query of listNodes' parameters, filterByNodeType and filterByProperty parsed already. Which ones can't be
-     * combined, the sort fields and the node types are up to the endpoint, see unsupportedSortFields() and
-     * unknownNodeTypes()
+     * The query of a listing's parameters, filterByNodeType and filterByProperty parsed already. The sort fields and
+     * the node types are up to the endpoint, see unsupportedSortFields() and unknownNodeTypes()
      */
     public static function create(
-        ?HierarchyFilter $hierarchy,
-        ?ReferenceFilter $reference,
         ?Filter\NodeType\NodeTypeCriteria $nodeTypes,
-        ?NodeAggregateIds $nodeAggregateIds,
         ?Filter\PropertyValue\Criteria\PropertyValueCriteriaInterface $propertyValue,
         ?SearchTerm $search,
         ?Sort $sort,
@@ -68,14 +56,10 @@ final readonly class NodeQuery
         Limit $limit,
     ): self {
         return new self(
-            $hierarchy,
-            $reference,
-            $nodeAggregateIds,
             $nodeTypes,
             $search !== null ? Filter\SearchTerm\SearchTerm::fulltext($search->value) : null,
             $propertyValue,
             self::ordering($sort),
-            Filter\Pagination\Pagination::fromLimitAndOffset($limit->value, $offset->value),
             $offset,
             $limit,
         );
@@ -96,83 +80,6 @@ final readonly class NodeQuery
     }
 
     /**
-     * Whether the nodes are selected by their ids (filterByNodeAggregateId): no entry point, findByNodeAggregateIds()
-     * instead of find()
-     */
-    public function selectsByNodeAggregateId(): bool
-    {
-        return $this->nodeAggregateIds !== null;
-    }
-
-    /**
-     * The page of the nodes of filterByNodeAggregateId found in the subgraph, in the order of the ids, and the total;
-     * ids of nodes the subgraph doesn't have, or the account may not read, are left out
-     *
-     * @return array{list<ContentGraph\Node>, int}
-     */
-    public function findByNodeAggregateIds(ContentSubgraphInterface $subgraph, NodeTypeManager $nodeTypeManager): array
-    {
-        $nodeTypes = $this->nodeTypes !== null ? Filter\NodeType\ExpandedNodeTypeCriteria::create($this->nodeTypes, $nodeTypeManager) : null;
-        $nodes = [];
-        foreach ($this->nodeAggregateIds?->toNodeAggregateIds() ?? [] as $nodeAggregateId) {
-            $node = $subgraph->findNodeById($nodeAggregateId);
-            if ($node !== null && ($nodeTypes === null || $nodeTypes->matches($node->nodeTypeName))) {
-                $nodes[] = $node;
-            }
-        }
-        return [array_slice($nodes, $this->offset->value, $this->limit->value), count($nodes)];
-    }
-
-    /**
-     * The aggregate id of the node to start from, null for the default site node
-     */
-    public function entryPoint(): ?NodeAggregateId
-    {
-        return $this->hierarchy->nodeAggregateId ?? $this->reference?->nodeAggregateId;
-    }
-
-    /**
-     * The page of nodes found from the entry point and the total
-     *
-     * @param ContentGraph\Node $entryPoint the node of entryPoint(), else the default site node
-     * @param ContentSubgraphInterface $subgraph the one the entry point was found in
-     * @return array{list<ContentGraph\Node>, int}
-     */
-    public function find(ContentGraph\Node $entryPoint, ContentSubgraphInterface $subgraph): array
-    {
-        if ($this->hierarchy?->type === HierarchyFilterType::CHILD_OF) {
-            $childNodesFilter = Filter\FindChildNodesFilter::create($this->nodeTypes, $this->searchTerm, $this->propertyValue, $this->ordering, $this->pagination);
-            return [
-                iterator_to_array($subgraph->findChildNodes($entryPoint->aggregateId, $childNodesFilter), false),
-                $subgraph->countChildNodes($entryPoint->aggregateId, Filter\CountChildNodesFilter::fromFindChildNodesFilter($childNodesFilter)),
-            ];
-        }
-        if ($this->reference !== null) {
-            $backReferencesFilter = Filter\FindBackReferencesFilter::create(
-                nodeTypes: $this->nodeTypes,
-                nodeSearchTerm: $this->searchTerm,
-                nodePropertyValue: $this->propertyValue,
-                referenceName: $this->reference->name,
-                ordering: $this->ordering,
-                pagination: $this->pagination,
-            );
-            return [
-                array_map(
-                    static fn (ContentGraph\Reference $reference) => $reference->node,
-                    iterator_to_array($subgraph->findBackReferences($entryPoint->aggregateId, $backReferencesFilter), false),
-                ),
-                $subgraph->countBackReferences($entryPoint->aggregateId, Filter\CountBackReferencesFilter::fromFindBackReferencesFilter($backReferencesFilter)),
-            ];
-        }
-        // filterByHierarchy with type descendantOf, or the default site node without an entry point
-        $descendantNodesFilter = Filter\FindDescendantNodesFilter::create($this->nodeTypes, $this->searchTerm, $this->propertyValue, $this->ordering, $this->pagination);
-        return [
-            iterator_to_array($subgraph->findDescendantNodes($entryPoint->aggregateId, $descendantNodesFilter), false),
-            $subgraph->countDescendantNodes($entryPoint->aggregateId, Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($descendantNodesFilter)),
-        ];
-    }
-
-    /**
      * The node types of the criteria the node type manager doesn't know, e.g. for a 400
      *
      * @return list<string>
@@ -183,6 +90,85 @@ final readonly class NodeQuery
             [...$nodeTypes->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypes->explicitlyDisallowedNodeTypeNames->toStringArray()],
             static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
         ));
+    }
+
+    public function childNodesFilter(): Filter\FindChildNodesFilter
+    {
+        return Filter\FindChildNodesFilter::create($this->nodeTypes, $this->searchTerm, $this->propertyValue, $this->ordering, $this->pagination());
+    }
+
+    public function descendantNodesFilter(): Filter\FindDescendantNodesFilter
+    {
+        return Filter\FindDescendantNodesFilter::create($this->nodeTypes, $this->searchTerm, $this->propertyValue, $this->ordering, $this->pagination());
+    }
+
+    /**
+     * The filter of the ancestor nodes, which the content repository filters by node type only: the page is up to
+     * page()
+     */
+    public function ancestorNodesFilter(): Filter\FindAncestorNodesFilter
+    {
+        return Filter\FindAncestorNodesFilter::create($this->nodeTypes);
+    }
+
+    public function referencesFilter(?ReferenceName $name): Filter\FindReferencesFilter
+    {
+        return Filter\FindReferencesFilter::create(
+            nodeTypes: $this->nodeTypes,
+            nodeSearchTerm: $this->searchTerm,
+            nodePropertyValue: $this->propertyValue,
+            referenceName: $name?->toReferenceName(),
+            ordering: $this->ordering,
+            pagination: $this->pagination(),
+        );
+    }
+
+    public function backReferencesFilter(?ReferenceName $name): Filter\FindBackReferencesFilter
+    {
+        return Filter\FindBackReferencesFilter::create(
+            nodeTypes: $this->nodeTypes,
+            nodeSearchTerm: $this->searchTerm,
+            nodePropertyValue: $this->propertyValue,
+            referenceName: $name?->toReferenceName(),
+            ordering: $this->ordering,
+            pagination: $this->pagination(),
+        );
+    }
+
+    /**
+     * The page of a list that is found whole, e.g. the ancestor nodes
+     *
+     * @template T
+     * @param list<T> $items
+     * @return list<T>
+     */
+    public function page(array $items): array
+    {
+        return array_slice($items, $this->offset->value, $this->limit->value);
+    }
+
+    /**
+     * The page of the nodes with these ids found in the subgraph, in the order of the ids, and the total; ids of nodes
+     * the subgraph doesn't have, or the account may not read, are left out
+     *
+     * @return array{list<ContentGraph\Node>, int}
+     */
+    public function findByNodeAggregateIds(NodeAggregateIds $nodeAggregateIds, ContentSubgraphInterface $subgraph, NodeTypeManager $nodeTypeManager): array
+    {
+        $nodeTypes = $this->nodeTypes !== null ? Filter\NodeType\ExpandedNodeTypeCriteria::create($this->nodeTypes, $nodeTypeManager) : null;
+        $nodes = [];
+        foreach ($nodeAggregateIds->toNodeAggregateIds() as $nodeAggregateId) {
+            $node = $subgraph->findNodeById($nodeAggregateId);
+            if ($node !== null && ($nodeTypes === null || $nodeTypes->matches($node->nodeTypeName))) {
+                $nodes[] = $node;
+            }
+        }
+        return [$this->page($nodes), count($nodes)];
+    }
+
+    private function pagination(): Filter\Pagination\Pagination
+    {
+        return Filter\Pagination\Pagination::fromLimitAndOffset($this->limit->value, $this->offset->value);
     }
 
     private static function ordering(?Sort $sort): ?Filter\Ordering\Ordering

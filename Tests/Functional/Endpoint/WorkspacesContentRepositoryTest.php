@@ -318,22 +318,21 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
         self::assertSame(0, self::json($this->get('/api/cr/default/workspaces/team/changes?filterBySite=other-site', $token))['meta']['total']);
 
         // the pages without their content collections
-        $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByNodeType=Neos.Neos:Document&include=node,document.ancestors', $token));
+        $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByNodeType=Neos.Neos:Document&include=node,document', $token));
         self::assertSame(['a-page', 'b-page', self::PAGE], array_column($listing['data'], 'nodeAggregateId'));
         self::assertSame(['a-page', 'team'], [$listing['data'][0]['node']['label'], $listing['data'][0]['node']['workspaceName']]);
-        self::assertNull($listing['data'][0]['node']['ancestors']);
         self::assertSame('Changed', $listing['data'][2]['document']['label']);
-        self::assertSame([self::SITE], array_column($listing['data'][2]['document']['ancestors'], 'nodeAggregateId'));
         self::assertSame(400, $this->get('/api/cr/default/workspaces/team/changes?filterByNodeType=Unknown:Type', $token)->getStatusCode());
         self::assertSame(400, $this->get('/api/cr/default/workspaces/team/changes?include=parent', $token)->getStatusCode());
 
-        // the trash: the deleted pages, found with their ancestors
+        // the trash: the deleted pages, their ancestors by listNodeAncestors with includeRemoved
         $this->handle(TagSubtree::create(WorkspaceName::fromString('team'), NodeAggregateId::fromString('b-page'), self::origin()->toDimensionSpacePoint(), NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, SubtreeTag::fromString('removed')));
-        $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByChangeType=deleted&filterByNodeType=Neos.Neos:Document&include=node.ancestors', $token));
+        $listing = self::json($this->get('/api/cr/default/workspaces/team/changes?filterByChangeType=deleted&filterByNodeType=Neos.Neos:Document&include=node', $token));
         // a change per dimension space point the removal covers
         self::assertSame(['b-page'], array_values(array_unique(array_column($listing['data'], 'nodeAggregateId'))));
         self::assertSame(['removed'], $listing['data'][0]['node']['tags']);
-        self::assertSame([self::SITE], array_column($listing['data'][0]['node']['ancestors'], 'nodeAggregateId'));
+        $ancestors = self::json($this->get('/api/cr/default/workspaces/team/nodes/b-page/ancestors?includeRemoved=true&dimensionSpacePoint=' . rawurlencode($listing['data'][0]['node']['dimensionSpacePoint']), $this->token('editor-machine', 'nodes.read')))['data'];
+        self::assertSame([self::SITE], array_column($ancestors, 'nodeAggregateId'));
     }
 
     #[Test]

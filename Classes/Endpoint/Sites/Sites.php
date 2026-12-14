@@ -103,7 +103,7 @@ final readonly class Sites
         path: '/sites/{siteNodeName}',
         method: 'GET',
         summary: 'Get a site',
-        description: 'The site with nodeAggregateId, its site node in the live workspace: the entry point to its content for getNode and listNodes (filterByHierarchy[nodeAggregateId]) in the site\'s content repository (contentRepositoryId), with defaultDimensionSpacePoint as their dimensionSpacePoint for what the frontend renders. null if live has no site node.',
+        description: 'The site with nodeAggregateId, its site node in the live workspace: the entry point to its content for getNode, listNodeChildren and listNodeDescendants in the site\'s content repository (contentRepositoryId), with defaultDimensionSpacePoint as their dimensionSpacePoint for what the frontend renders. null if live has no site node.',
         operationId: 'getSite',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::SITES_READ],

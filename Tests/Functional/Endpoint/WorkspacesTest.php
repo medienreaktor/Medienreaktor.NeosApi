@@ -712,7 +712,7 @@ class WorkspacesTest extends EndpointTestCase
 
         $response = $this->get('/api/cr/unknown/workspaces/live/changes?include=diff,parent', $token);
         self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('Can\'t include parent, only: diff, node, node.ancestors, document, document.ancestors', self::json($response)['detail']);
+        self::assertSame('Can\'t include parent, only: diff, node, document', self::json($response)['detail']);
         self::assertSame(400, $this->get('/api/cr/unknown/workspaces/live/changes?include=diff.properties', $token)->getStatusCode());
         self::assertSame(404, $this->get('/api/cr/unknown/workspaces/live/changes?include=diff', $token)->getStatusCode());
     }

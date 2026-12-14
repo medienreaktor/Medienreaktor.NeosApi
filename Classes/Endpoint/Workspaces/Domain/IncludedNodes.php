@@ -17,12 +17,12 @@ use Neos\Flow\Annotations as Flow;
 use Neos\Neos\Domain\Service\NodeTypeNameFactory;
 
 /**
- * The nodes listWorkspaceChanges and listWorkspaceEvents include (include=node, document and their .ancestors), as
+ * The nodes listWorkspaceChanges and listWorkspaceEvents include (include=node, document), as
  * getNode returns them, for one request
  *
  * A node is read in the workspace as the account sees it with deleted nodes (includeRemoved), else in the base
  * workspace (a node removed for good in the workspace), in the dimension space point given or, without one, in one its
- * aggregate covers. Its ancestors are read where it was found. Null where there is none the account may read.
+ * aggregate covers. Null where there is none the account may read.
  * Subgraphs and nodes are cached, most changes and events share a few documents
  */
 #[Flow\Proxy(false)]
@@ -31,7 +31,7 @@ final class IncludedNodes
     /**
      * The include paths these are, to check an include parameter against
      */
-    public const array PATHS = ['node', 'node.ancestors', 'document', 'document.ancestors'];
+    public const array PATHS = ['node', 'document'];
 
     /**
      * @var array<string, ContentSubgraphInterface|null> by base or workspace and dimension space point hash
@@ -44,7 +44,7 @@ final class IncludedNodes
     private array $nodes = [];
 
     /**
-     * @var array<string, Node> by node, where it was read, and whether with ancestors
+     * @var array<string, Node> by node and where it was read
      */
     private array $serialized = [];
 
@@ -53,9 +53,7 @@ final class IncludedNodes
         private readonly ContentSubgraphs $contentSubgraphs,
         private readonly ContentRepositoryRegistry $contentRepositoryRegistry,
         public readonly bool $node,
-        private readonly bool $nodeAncestors,
         public readonly bool $document,
-        private readonly bool $documentAncestors,
     ) {
     }
 
@@ -66,9 +64,7 @@ final class IncludedNodes
             $contentSubgraphs,
             $contentRepositoryRegistry,
             $include->includes('node'),
-            $include->includes('node.ancestors'),
             $include->includes('document'),
-            $include->includes('document.ancestors'),
         );
     }
 
@@ -81,7 +77,7 @@ final class IncludedNodes
             return null;
         }
         $node = $this->find($nodeAggregateId, $dimensionSpacePoint);
-        return $node !== null ? $this->serialize($node, $this->nodeAncestors) : null;
+        return $node !== null ? $this->serialize($node) : null;
     }
 
     /**
@@ -93,7 +89,7 @@ final class IncludedNodes
             return null;
         }
         $document = $this->find($documentAggregateId, $dimensionSpacePoint);
-        return $document !== null ? $this->serialize($document, $this->documentAncestors) : null;
+        return $document !== null ? $this->serialize($document) : null;
     }
 
     /**
@@ -114,7 +110,7 @@ final class IncludedNodes
                 ->findClosestNode($node->aggregateId, FindClosestNodeFilter::create(nodeTypes: NodeTypeNameFactory::NAME_DOCUMENT));
         }
         $document = $this->nodes[$key];
-        return $document !== null ? $this->serialize($document, $this->documentAncestors) : null;
+        return $document !== null ? $this->serialize($document) : null;
     }
 
     private function find(NodeAggregateId $nodeAggregateId, ?DimensionSpacePoint $dimensionSpacePoint): ?ContentGraph\Node
@@ -156,9 +152,9 @@ final class IncludedNodes
         return $this->subgraphs[$key];
     }
 
-    private function serialize(ContentGraph\Node $node, bool $withAncestors): Node
+    private function serialize(ContentGraph\Node $node): Node
     {
-        $key = $node->aggregateId->value . '|' . $node->workspaceName->value . '|' . $node->dimensionSpacePoint->hash . '|' . ($withAncestors ? 'ancestors' : '');
-        return $this->serialized[$key] ??= Node::from($node, $withAncestors ? IncludePaths::fromString('ancestors') : null);
+        $key = $node->aggregateId->value . '|' . $node->workspaceName->value . '|' . $node->dimensionSpacePoint->hash;
+        return $this->serialized[$key] ??= Node::from($node);
     }
 }

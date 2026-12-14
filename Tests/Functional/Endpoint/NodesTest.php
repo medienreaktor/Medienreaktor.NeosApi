@@ -74,19 +74,23 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
-    public function includesTheReferencesChildrenVariantsAndAncestors(): void
+    public function listsWhatIsRelatedToANodeByOperationsOfItsOwn(): void
     {
         $token = $this->token('nobody-machine', 'nodes.read');
 
-        self::assertSame(404, $this->get(self::nodePath('some-node', ['include' => 'references,children.references,variants,variants.references,ancestors']), $token)->getStatusCode());
-
-        $response = $this->get(self::nodePath('some-node', ['include' => 'references,parent,children.children,ancestors.references']), $token);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('Can\'t include parent, children.children, ancestors.references, only: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren', self::json($response)['detail']);
-        self::assertSame(404, $this->get(self::nodePath('some-node', ['include' => 'hasChildren,children.hasChildren,references.node', 'hasChildrenOfNodeType' => 'Neos.Neos:Document,!Neos.Neos:Shortcut', 'includeRemoved' => 'true']), $token)->getStatusCode());
-
-        // not a list of paths, its schema rejects it
-        self::assertSame(400, $this->get(self::nodePath('some-node', ['include' => 'references,']), $token)->getStatusCode());
+        foreach (['children', 'descendants', 'ancestors', 'references', 'backreferences', 'variants'] as $relation) {
+            $response = $this->get(self::relatedPath('some-node', $relation, ['hasChildrenOfNodeType' => 'Neos.Neos:Document,!Neos.Neos:Shortcut', 'includeRemoved' => 'true']), $token);
+            self::assertSame(404, $response->getStatusCode(), $relation . ': ' . $response->getBody());
+            self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+        }
+        $paths = self::json($this->get('/api/openapi.json', null))['paths'];
+        self::assertSame(
+            ['listNodeChildren', 'listNodeDescendants', 'listNodeAncestors', 'listNodeReferences', 'listNodeBackReferences', 'listNodeVariants'],
+            array_map(static fn (string $relation) => $paths['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/' . $relation]['get']['operationId'], ['children', 'descendants', 'ancestors', 'references', 'backreferences', 'variants']),
+        );
+        // a node has no include, nor what it would include
+        self::assertArrayNotHasKey('include', array_column($paths['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}']['get']['parameters'], null, 'name'));
+        self::assertSame([], array_intersect(['references', 'children', 'variants', 'ancestors'], array_keys(self::json($this->get('/api/openapi.json', null))['components']['schemas']['Node']['properties'])));
     }
 
     #[Test]
@@ -95,7 +99,7 @@ class NodesTest extends ContentRepositoryTestCase
         $token = $this->token('nobody-machine', 'nodes.read');
 
         // a syntax error before the content repository is looked up
-        foreach ([self::nodePath('some-node', ['include' => 'hasChildren', 'hasChildrenOfNodeType' => '!']), self::listPath(['hasChildrenOfNodeType' => 'Neos.Neos:Document,!'])] as $path) {
+        foreach ([self::nodePath('some-node', ['hasChildrenOfNodeType' => '!']), self::listPath(['hasChildrenOfNodeType' => 'Neos.Neos:Document,!'])] as $path) {
             $response = $this->get($path, $token);
             self::assertSame(400, $response->getStatusCode(), $path . ': ' . $response->getBody());
             self::assertStringStartsWith('hasChildrenOfNodeType is invalid', self::json($response)['detail']);
@@ -104,7 +108,7 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(400, $this->get(self::nodePath('some-node', ['hasChildrenOfNodeType' => '']), $token)->getStatusCode());
         self::assertSame(400, $this->get(self::nodePath('some-node', ['includeRemoved' => 'yes']), $token)->getStatusCode());
         self::assertSame(400, $this->get(self::listPath(['includeRemoved' => 'yes']), $token)->getStatusCode());
-        self::assertSame(404, $this->get(self::listPath(['includeRemoved' => '1', 'include' => 'hasChildren']), $token)->getStatusCode());
+        self::assertSame(404, $this->get(self::listPath(['includeRemoved' => '1']), $token)->getStatusCode());
     }
 
     #[Test]
@@ -156,43 +160,30 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
-    public function filtersByHierarchyOrReference(): void
+    public function filtersNodes(): void
     {
         $token = $this->token('nobody-machine', 'nodes.read');
-        $hierarchy = ['type' => 'childOf', 'nodeAggregateId' => 'some-node'];
 
-        $response = $this->get(self::listPath(['filterByHierarchy' => $hierarchy, 'filterByReference' => ['nodeAggregateId' => 'other-node']]), $token);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('filterByHierarchy and filterByReference can\'t be combined', self::json($response)['detail']);
-
-        // valid ones get as far as the content repository lookup, without either it's the default site of the content repository
+        // valid ones get as far as the content repository lookup
         foreach (
             [
-            [],
-            ['filterByHierarchy' => $hierarchy],
-            ['filterByHierarchy' => ['type' => 'descendantOf', 'nodeAggregateId' => 'some-node']],
-            ['filterByReference' => ['nodeAggregateId' => 'some-node']],
-            ['filterByReference' => ['nodeAggregateId' => 'some-node', 'name' => 'relatedPages']],
-            ['filterByNodeType' => 'Neos.Neos:Document,!Neos.Neos:Shortcut', 'search' => 'neos'],
-            ['filterByNodeAggregateId' => 'some-node,other-node', 'filterByNodeType' => 'Neos.Neos:Document'],
-            ] as $query
+            [self::listPath([]), []],
+            [self::listPath([]), ['filterByNodeType' => 'Neos.Neos:Document,!Neos.Neos:Shortcut', 'search' => 'neos']],
+            [self::listPath([]), ['filterByNodeAggregateId' => 'some-node,other-node', 'filterByNodeType' => 'Neos.Neos:Document']],
+            [self::relatedPath('some-node', 'children'), ['filterByNodeType' => 'Neos.Neos:Document', 'filterByProperty' => 'title *= \'Neos\'', 'search' => 'neos', 'sort' => 'properties.title']],
+            [self::relatedPath('some-node', 'descendants'), ['filterByNodeType' => 'Neos.Neos:Document', 'search' => 'neos']],
+            [self::relatedPath('some-node', 'ancestors'), ['filterByNodeType' => 'Neos.Neos:Document']],
+            [self::relatedPath('some-node', 'references'), ['filterByName' => 'relatedPages', 'filterByNodeType' => 'Neos.Neos:Document']],
+            [self::relatedPath('some-node', 'backreferences'), ['filterByName' => 'relatedPages', 'search' => 'neos']],
+            ] as [$path, $query]
         ) {
-            $response = $this->get(self::listPath($query + ['workspaceName' => 'live', 'dimensionSpacePoint' => '{"language":"de"}']), $token);
-            self::assertSame(404, $response->getStatusCode(), (string)json_encode($query) . ': ' . $response->getBody());
+            $response = $this->get($path . (str_contains($path, '?') ? '&' : '?') . http_build_query($query, '', '&', PHP_QUERY_RFC3986), $token);
+            self::assertSame(404, $response->getStatusCode(), $path . ' ' . json_encode($query) . ': ' . $response->getBody());
         }
 
-        // their schemas reject them: an unknown type (also the former parent and ancestor), missing or unknown members, not an aggregate id, empty strings
+        // their schemas reject them: not an aggregate id, empty strings, too many ids
         foreach (
             [
-            ['filterByHierarchy' => ['type' => 'child', 'nodeAggregateId' => 'some-node']],
-            ['filterByHierarchy' => ['type' => 'parent', 'nodeAggregateId' => 'some-node']],
-            ['filterByHierarchy' => ['type' => 'ancestor', 'nodeAggregateId' => 'some-node']],
-            ['filterByHierarchy' => ['nodeAggregateId' => 'some-node']],
-            ['filterByHierarchy' => ['type' => 'childOf']],
-            ['filterByHierarchy' => $hierarchy + ['unknown' => 'x']],
-            ['filterByHierarchy' => ['type' => 'childOf', 'nodeAggregateId' => 'Not_An_Id']],
-            ['filterByReference' => ['name' => 'relatedPages']],
-            ['filterByReference' => ['nodeAggregateId' => 'some-node', 'name' => '']],
             ['filterByNodeType' => ''],
             ['filterByProperty' => ''],
             ['search' => ''],
@@ -204,9 +195,10 @@ class NodesTest extends ContentRepositoryTestCase
         ) {
             self::assertSame(400, $this->get(self::listPath($query), $token)->getStatusCode(), (string)json_encode($query));
         }
+        self::assertSame(400, $this->get(self::relatedPath('some-node', 'references', ['filterByName' => '']), $token)->getStatusCode());
 
         // filterByNodeAggregateId is a query of its own
-        foreach (['filterByHierarchy' => $hierarchy, 'filterByReference' => ['nodeAggregateId' => 'other-node'], 'filterByProperty' => 'title = \'x\'', 'search' => 'neos', 'sort' => 'properties.title'] as $name => $value) {
+        foreach (['filterByProperty' => 'title = \'x\'', 'search' => 'neos', 'sort' => 'properties.title'] as $name => $value) {
             $response = $this->get(self::listPath(['filterByNodeAggregateId' => 'some-node', $name => $value]), $token);
             self::assertSame(400, $response->getStatusCode(), $name . ': ' . $response->getBody());
             self::assertSame('filterByNodeAggregateId can\'t be combined with ' . $name, self::json($response)['detail']);
@@ -217,56 +209,52 @@ class NodesTest extends ContentRepositoryTestCase
     public function rejectsInvalidFiltersSortsAndPages(): void
     {
         $token = $this->token('nobody-machine', 'nodes.read');
-        $filter = ['filterByHierarchy' => ['type' => 'childOf', 'nodeAggregateId' => 'some-node']];
 
-        // an empty node type name, before the content repository is looked up
-        foreach (['!', 'Neos.Neos:Document,!'] as $nodeTypes) {
-            $response = $this->get(self::listPath($filter + ['filterByNodeType' => $nodeTypes]), $token);
-            self::assertSame(400, $response->getStatusCode(), $nodeTypes . ': ' . $response->getBody());
-            self::assertStringStartsWith('filterByNodeType is invalid', self::json($response)['detail']);
-        }
+        foreach ([self::listPath(...), static fn (array $query) => self::relatedPath('some-node', 'children', $query)] as $path) {
+            // an empty node type name, before the content repository is looked up
+            foreach (['!', 'Neos.Neos:Document,!'] as $nodeTypes) {
+                $response = $this->get($path(['filterByNodeType' => $nodeTypes]), $token);
+                self::assertSame(400, $response->getStatusCode(), $nodeTypes . ': ' . $response->getBody());
+                self::assertStringStartsWith('filterByNodeType is invalid', self::json($response)['detail']);
+            }
 
-        $response = $this->get(self::listPath($filter + ['filterByProperty' => 'title = ']), $token);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertStringStartsWith('filterByProperty is invalid', self::json($response)['detail']);
-        self::assertSame(404, $this->get(self::listPath($filter + ['filterByProperty' => 'title *= \'Neos\' AND NOT (hideInMenu = true)']), $token)->getStatusCode());
+            $response = $this->get($path(['filterByProperty' => 'title = ']), $token);
+            self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
+            self::assertStringStartsWith('filterByProperty is invalid', self::json($response)['detail']);
+            self::assertSame(404, $this->get($path(['filterByProperty' => 'title *= \'Neos\' AND NOT (hideInMenu = true)']), $token)->getStatusCode());
 
-        $response = $this->get(self::listPath($filter + ['sort' => '-timestamps.lastModified,properties.title,label']), $token);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('Can\'t sort by label, only by properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified', self::json($response)['detail']);
-        self::assertSame(404, $this->get(self::listPath($filter + ['sort' => '-timestamps.lastModified,properties.title']), $token)->getStatusCode());
-        // not a list of fields, its schema rejects it
-        self::assertSame(400, $this->get(self::listPath($filter + ['sort' => 'title,']), $token)->getStatusCode());
+            $response = $this->get($path(['sort' => '-timestamps.lastModified,properties.title,label']), $token);
+            self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
+            self::assertSame('Can\'t sort by label, only by properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified', self::json($response)['detail']);
+            self::assertSame(404, $this->get($path(['sort' => '-timestamps.lastModified,properties.title']), $token)->getStatusCode());
+            // not a list of fields, its schema rejects it
+            self::assertSame(400, $this->get($path(['sort' => 'title,']), $token)->getStatusCode());
 
-        $response = $this->get(self::listPath($filter + ['include' => 'children,parent']), $token);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertStringStartsWith('Can\'t include parent', self::json($response)['detail']);
-
-        self::assertSame(404, $this->get(self::listPath($filter + ['offset' => '50', 'limit' => '100']), $token)->getStatusCode());
-        foreach ([['limit' => '101'], ['limit' => '0'], ['offset' => '-1'], ['limit' => 'ten']] as $page) {
-            $response = $this->get(self::listPath($filter + $page), $token);
-            self::assertSame(400, $response->getStatusCode(), (string)json_encode($page) . ': ' . $response->getBody());
+            self::assertSame(404, $this->get($path(['offset' => '50', 'limit' => '100']), $token)->getStatusCode());
+            foreach ([['limit' => '101'], ['limit' => '0'], ['offset' => '-1'], ['limit' => 'ten']] as $page) {
+                $response = $this->get($path($page), $token);
+                self::assertSame(400, $response->getStatusCode(), (string)json_encode($page) . ': ' . $response->getBody());
+            }
         }
     }
 
     #[Test]
-    public function documentsOnlyObjectFiltersAsDeepObjects(): void
+    public function documentsTheFiltersAsPlainQueryParameters(): void
     {
-        $parameters = array_column(self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes']['get']['parameters'], null, 'name');
-
-        foreach (['filterByHierarchy', 'filterByReference'] as $name) {
-            self::assertSame('deepObject', $parameters[$name]['style'] ?? null, $name);
-            self::assertTrue($parameters[$name]['explode'] ?? null, $name);
-        }
-        foreach (['filterByNodeType', 'filterByProperty', 'search', 'sort', 'offset', 'limit', 'workspaceName', 'dimensionSpacePoint'] as $name) {
-            self::assertArrayNotHasKey('style', $parameters[$name], $name);
+        $paths = self::json($this->get('/api/openapi.json', null))['paths'];
+        foreach (['', '/{nodeAggregateId}/children', '/{nodeAggregateId}/references'] as $path) {
+            $parameters = array_column($paths['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes' . $path]['get']['parameters'], null, 'name');
+            foreach ($parameters as $name => $parameter) {
+                self::assertArrayNotHasKey('style', $parameter, $path . ' ' . $name);
+            }
+            self::assertTrue($parameters['dimensionSpacePoint']['required'], $path);
         }
     }
 
     #[Test]
     public function requiresTheScope(): void
     {
-        foreach ([self::nodePath('some-node'), self::listPath(['filterByHierarchy' => ['type' => 'childOf', 'nodeAggregateId' => 'some-node']])] as $path) {
+        foreach ([self::nodePath('some-node'), self::relatedPath('some-node', 'children')] as $path) {
             $response = $this->get($path, $this->token('nobody-machine', 'me.read'));
 
             self::assertSame(403, $response->getStatusCode(), (string)$response->getBody());
@@ -664,13 +652,11 @@ class NodesTest extends ContentRepositoryTestCase
     {
         $token = $this->token('nobody-machine', 'nodes.read');
 
-        foreach ([[], ['workspaceName' => 'user-editor', 'include' => 'references,children.references']] as $query) {
+        foreach ([[], ['workspaceName' => 'user-editor']] as $query) {
             $response = $this->get(self::variantsPath('some-node', $query), $token);
             self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
             self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
         }
-        // variants have no variants
-        self::assertSame(400, $this->get(self::variantsPath('some-node', ['include' => 'variants']), $token)->getStatusCode());
         self::assertSame(403, $this->get(self::variantsPath('some-node', []), $this->token('nobody-machine', 'me.read'))->getStatusCode());
         self::assertSame(401, $this->get(self::variantsPath('some-node', []), null)->getStatusCode());
     }
@@ -695,11 +681,7 @@ class NodesTest extends ContentRepositoryTestCase
             [],
             new NodeTimestamps('2026-10-01T09:30:00+00:00', null, '2026-10-01T09:30:00+00:00', null),
             [],
-            null,
-            null,
-            null,
-            null,
-            null,
+            false,
         );
         $query = '?dimensionSpacePoint=%7B%22language%22%3A%22de%22%7D';
 
@@ -753,7 +735,7 @@ class NodesTest extends ContentRepositoryTestCase
         $response = $this->post(self::path('', $inLive), $token, ['nodeType' => 'Neos.Demo:Document.Page', 'parentNodeAggregateId' => $siteNodeId, 'references' => ['unknownReference' => []]]);
         self::assertSame(422, $response->getStatusCode(), (string)$response->getBody());
 
-        $response = $this->get(self::path('', $inLive + ['filterByHierarchy' => ['type' => 'childOf', 'nodeAggregateId' => $siteNodeId]]), $token);
+        $response = $this->get(self::path($siteNodeId . '/children', $inLive), $token);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertContains($id, array_column(self::json($response)['data'], 'nodeAggregateId'));
 
@@ -830,24 +812,23 @@ class NodesTest extends ContentRepositoryTestCase
         $parent = $this->createPage($token, $siteNodeId, 'Parent');
         $child = $this->createPage($token, $parent, 'Child');
 
-        $response = $this->get(self::path($parent, self::IN_LIVE + ['include' => 'hasChildren,children.hasChildren', 'hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token);
+        $response = $this->get(self::path($parent, self::IN_LIVE + ['hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        $node = self::json($response);
-        self::assertTrue($node['hasChildren']);
+        self::assertTrue(self::json($response)['hasChildren']);
         // the main collection and the child page, neither has child documents
-        self::assertSame(['main' => false, $child => false], array_column(array_map(static fn (array $child) => [$child['name'] ?? $child['nodeAggregateId'], $child['hasChildren']], $node['children']), 1, 0));
-        self::assertNull($node['references']);
+        $response = $this->get(self::path($parent . '/children', self::IN_LIVE + ['hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame(['main' => false, $child => false], array_column(array_map(static fn (array $child) => [$child['name'] ?? $child['nodeAggregateId'], $child['hasChildren']], self::json($response)['data']), 1, 0));
 
         // all child nodes by default: the main collection
-        self::assertTrue(self::json($this->get(self::path($child, self::IN_LIVE + ['include' => 'hasChildren']), $token))['hasChildren']);
-        self::assertFalse(self::json($this->get(self::path($child, self::IN_LIVE + ['include' => 'hasChildren', 'hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token))['hasChildren']);
-        self::assertNull(self::json($this->get(self::path($child, self::IN_LIVE), $token))['hasChildren']);
-        $response = $this->get(self::path($child, self::IN_LIVE + ['include' => 'hasChildren', 'hasChildrenOfNodeType' => 'Vendor.Unknown:Type']), $token);
+        self::assertTrue(self::json($this->get(self::path($child, self::IN_LIVE), $token))['hasChildren']);
+        self::assertFalse(self::json($this->get(self::path($child, self::IN_LIVE + ['hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token))['hasChildren']);
+        $response = $this->get(self::path($child, self::IN_LIVE + ['hasChildrenOfNodeType' => 'Vendor.Unknown:Type']), $token);
         self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('There is no node type Vendor.Unknown:Type (hasChildrenOfNodeType)', self::json($response)['detail']);
 
-        // listNodes as well
-        $response = $this->get(self::path('', self::IN_LIVE + ['filterByHierarchy' => ['type' => 'childOf', 'nodeAggregateId' => $siteNodeId], 'filterByNodeType' => 'Neos.Demo:Document.Page,!Neos.Demo:Document.NotFoundPage', 'include' => 'hasChildren', 'hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token);
+        // the child nodes of the site as well
+        $response = $this->get(self::path($siteNodeId . '/children', self::IN_LIVE + ['filterByNodeType' => 'Neos.Demo:Document.Page,!Neos.Demo:Document.NotFoundPage', 'hasChildrenOfNodeType' => 'Neos.Neos:Document']), $token);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame([$parent => true], array_column(self::json($response)['data'], 'hasChildren', 'nodeAggregateId'));
 
@@ -856,13 +837,45 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(['{"language":"en_GB"}', '{"language":"en_US"}', true], [$node['dimensionSpacePoint'], $node['originDimensionSpacePoint'], $node['isShineThrough']]);
         self::assertSame('{"language":"en_US"}', self::json($this->get(self::path($child, self::IN_LIVE), $token))['originDimensionSpacePoint']);
 
-        // the referenced nodes with include=references.node
+        // the references and back references with the nodes at their other end
         $response = $this->patch(self::path($siteNodeId . '/references', self::IN_LIVE), $token, ['metaNavigationItems' => [['nodeAggregateId' => $child], ['nodeAggregateId' => $parent]]]);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertArrayNotHasKey('node', self::json($response)['references']['metaNavigationItems'][0]);
-        $references = self::json($this->get(self::path($siteNodeId, self::IN_LIVE + ['include' => 'references.node']), $token))['references']['metaNavigationItems'];
-        self::assertSame([$child, $parent], array_column($references, 'nodeAggregateId'));
-        self::assertSame([$child, 'Child', null, null], [$references[0]['node']['nodeAggregateId'], $references[0]['node']['label'], $references[0]['node']['references'], $references[0]['node']['children']]);
+        self::assertSame($siteNodeId, self::json($response)['nodeAggregateId']);
+        $response = $this->get(self::path($siteNodeId . '/references', self::IN_LIVE), $token);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        $references = self::json($response);
+        self::assertSame([['metaNavigationItems', $child, 'Child'], ['metaNavigationItems', $parent, 'Parent']], array_map(static fn (array $reference) => [$reference['name'], $reference['node']['nodeAggregateId'], $reference['node']['label']], $references['data']));
+        self::assertSame([[], []], array_column($references['data'], 'properties'));
+        self::assertSame(2, $references['meta']['total']);
+        self::assertSame([$parent], array_map(static fn (array $reference) => $reference['node']['nodeAggregateId'], self::json($this->get(self::path($siteNodeId . '/references', self::IN_LIVE + ['filterByName' => 'metaNavigationItems', 'offset' => '1']), $token))['data']));
+        self::assertSame([], self::json($this->get(self::path($siteNodeId . '/references', self::IN_LIVE + ['filterByName' => 'unknownReference']), $token))['data']);
+        $backReferences = self::json($this->get(self::path($child . '/backreferences', self::IN_LIVE), $token))['data'];
+        self::assertSame([['metaNavigationItems', $siteNodeId]], array_map(static fn (array $reference) => [$reference['name'], $reference['node']['nodeAggregateId']], $backReferences));
+        self::assertSame([], self::json($this->get(self::path($child . '/backreferences', self::IN_LIVE + ['filterByNodeType' => 'Neos.Neos:Content']), $token))['data']);
+    }
+
+    #[Test]
+    public function listsDescendantsAndAncestors(): void
+    {
+        $this->requireLiveWorkspaceAndAdministrator();
+        $siteNodeId = $this->siteNodeId();
+        $token = $this->token('admin-machine', 'nodes.read nodes.create');
+        $parent = $this->createPage($token, $siteNodeId, 'Parent');
+        $child = $this->createPage($token, $parent, 'Child');
+
+        // nearest first, without the root
+        $ancestors = self::json($this->get(self::path($child . '/ancestors', self::IN_LIVE), $token));
+        self::assertSame([$parent, $siteNodeId], array_column($ancestors['data'], 'nodeAggregateId'));
+        self::assertSame(2, $ancestors['meta']['total']);
+        self::assertSame([$siteNodeId], array_column(self::json($this->get(self::path($child . '/ancestors', self::IN_LIVE + ['offset' => '1']), $token))['data'], 'nodeAggregateId'));
+        self::assertSame([$siteNodeId], array_column(self::json($this->get(self::path($child . '/ancestors', self::IN_LIVE + ['filterByNodeType' => 'Neos.Neos:Site']), $token))['data'], 'nodeAggregateId'));
+
+        $descendants = self::json($this->get(self::path($parent . '/descendants', self::IN_LIVE + ['filterByNodeType' => 'Neos.Neos:Document']), $token));
+        self::assertSame([$child], array_column($descendants['data'], 'nodeAggregateId'));
+        // without a filter, the whole workspace: the sites' nodes as well
+        self::assertContains($siteNodeId, array_column(self::json($this->get(self::path('', self::IN_LIVE + ['filterByNodeType' => 'Neos.Neos:Site']), $token))['data'], 'nodeAggregateId'));
+
+        self::assertSame(404, $this->get(self::path('unknown-node/ancestors', self::IN_LIVE), $token)->getStatusCode());
     }
 
     #[Test]
@@ -878,13 +891,12 @@ class NodesTest extends ContentRepositoryTestCase
         $main = $this->mainCollection($token, $first);
 
         // in the order of the ids, each once, unknown and deleted ones left out
-        $response = $this->get(self::path('', self::IN_LIVE + ['filterByNodeAggregateId' => implode(',', [$second, 'unknown-node', $first, $deleted, $second, $main]), 'include' => 'ancestors']), $token);
+        $response = $this->get(self::path('', self::IN_LIVE + ['filterByNodeAggregateId' => implode(',', [$second, 'unknown-node', $first, $deleted, $second, $main])]), $token);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         $listing = self::json($response);
         self::assertSame([$second, $first, $main], array_column($listing['data'], 'nodeAggregateId'));
         self::assertSame(['Second', 'First'], [$listing['data'][0]['label'], $listing['data'][1]['label']]);
         self::assertSame(3, $listing['meta']['total']);
-        self::assertSame([$siteNodeId], array_column($listing['data'][0]['ancestors'], 'nodeAggregateId'));
         // without a limit, as many as there are ids: all on one page
         self::assertStringContainsString('limit=5', $listing['links']['self']);
         self::assertNull($listing['links']['next']);
@@ -903,16 +915,12 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
-    public function documentsTheItemsOfReferences(): void
+    public function documentsTheReferencesWithTheirNodes(): void
     {
-        $node = self::json($this->get('/api/openapi.json', null))['components']['schemas']['Node'];
-        $references = $node['properties']['references']['anyOf'][0];
-        $reference = $references['additionalProperties']['items'];
-        self::assertSame(['nodeAggregateId', 'properties', 'node'], array_keys($reference['properties']));
-        self::assertSame(['nodeAggregateId', 'properties'], $reference['required']);
-        $referencedNode = $reference['properties']['node']['anyOf'][0];
-        self::assertSame(array_keys($node['properties']), array_keys($referencedNode['properties']));
-        self::assertSame(['type' => 'null'], $referencedNode['properties']['references']);
+        $schemas = self::json($this->get('/api/openapi.json', null))['components']['schemas'];
+        self::assertSame(['name', 'properties', 'node'], array_keys($schemas['NodeReference']['properties']));
+        self::assertSame(['name', 'properties', 'node'], $schemas['NodeReference']['required']);
+        self::assertSame('#/components/schemas/Node', $schemas['NodeReference']['properties']['node']['$ref']);
     }
 
     #[Test]
@@ -926,20 +934,20 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(204, $this->delete(self::path($parent, self::IN_LIVE), $token)->getStatusCode());
 
         self::assertSame(404, $this->get(self::path($child, self::IN_LIVE), $token)->getStatusCode());
-        $response = $this->get(self::path($parent, self::IN_LIVE + ['includeRemoved' => 'true', 'include' => 'children,ancestors,hasChildren']), $token);
+        $response = $this->get(self::path($parent, self::IN_LIVE + ['includeRemoved' => 'true']), $token);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         $node = self::json($response);
         self::assertSame(['removed'], $node['tags']);
         self::assertTrue($node['hasChildren']);
         // what is below and above it as well
-        self::assertContains($child, array_column($node['children'], 'nodeAggregateId'));
-        self::assertSame([$siteNodeId], array_column($node['ancestors'], 'nodeAggregateId'));
+        self::assertContains($child, array_column(self::json($this->get(self::path($parent . '/children', self::IN_LIVE + ['includeRemoved' => 'true']), $token))['data'], 'nodeAggregateId'));
+        self::assertSame([$parent, $siteNodeId], array_column(self::json($this->get(self::path($child . '/ancestors', self::IN_LIVE + ['includeRemoved' => 'true']), $token))['data'], 'nodeAggregateId'));
         $child = self::json($this->get(self::path($child, self::IN_LIVE + ['includeRemoved' => '1']), $token));
         self::assertSame([[], ['removed']], [$child['tags'], $child['inheritedTags']]);
 
-        $below = ['filterByHierarchy' => ['type' => 'childOf', 'nodeAggregateId' => $siteNodeId], 'filterByNodeType' => 'Neos.Demo:Document.Page,!Neos.Demo:Document.NotFoundPage'];
-        self::assertSame([], self::json($this->get(self::path('', self::IN_LIVE + $below), $token))['data']);
-        self::assertSame([$parent], array_column(self::json($this->get(self::path('', self::IN_LIVE + $below + ['includeRemoved' => 'true']), $token))['data'], 'nodeAggregateId'));
+        $below = ['filterByNodeType' => 'Neos.Demo:Document.Page,!Neos.Demo:Document.NotFoundPage'];
+        self::assertSame([], self::json($this->get(self::path($siteNodeId . '/children', self::IN_LIVE + $below), $token))['data']);
+        self::assertSame([$parent], array_column(self::json($this->get(self::path($siteNodeId . '/children', self::IN_LIVE + $below + ['includeRemoved' => 'true']), $token))['data'], 'nodeAggregateId'));
     }
 
     #[Test]
@@ -961,7 +969,9 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(204, $this->delete(self::path($deleted, self::IN_LIVE), $token)->getStatusCode());
 
         $list = function (array $query) use ($token, $siteNodeId): array {
-            $response = $this->get(self::path('', self::IN_LIVE + $query + ['filterByHierarchy' => ['type' => 'descendantOf', 'nodeAggregateId' => $query['below'] ?? $siteNodeId], 'filterByNodeType' => 'Neos.Demo:Document.Page']), $token);
+            $below = $query['below'] ?? $siteNodeId;
+            unset($query['below']);
+            $response = $this->get(self::path($below . '/descendants', self::IN_LIVE + $query + ['filterByNodeType' => 'Neos.Demo:Document.Page']), $token);
             self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
             $listing = self::json($response);
             return [array_column($listing['data'], 'nodeAggregateId'), $listing['meta']['total']];
@@ -1022,12 +1032,12 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame('../' . $copy['nodeAggregateId'] . '?dimensionSpacePoint=%7B%22language%22%3A%22en_US%22%7D', $response->getHeaderLine('Location'));
         // the uriPathSegment of the original is taken by it
         self::assertSame(['Parent', 'parent-1'], [$copy['properties']['title'], $copy['properties']['uriPathSegment']]);
-        $children = self::json($this->get(self::path($copy['nodeAggregateId'], self::IN_LIVE + ['include' => 'children']), $token))['children'];
+        $children = self::json($this->get(self::path($copy['nodeAggregateId'] . '/children', self::IN_LIVE), $token))['data'];
         $copiedChild = array_values(array_filter($children, static fn (array $node) => $node['nodeType'] === 'Neos.Demo:Document.Page'));
         self::assertSame(['Child'], array_column($copiedChild, 'label'));
         self::assertNotSame($child, $copiedChild[0]['nodeAggregateId']);
         // before the sibling
-        $order = array_column(self::json($this->get(self::path('', self::IN_LIVE + ['filterByHierarchy' => ['type' => 'childOf', 'nodeAggregateId' => $siteNodeId], 'filterByNodeType' => 'Neos.Demo:Document.Page,!Neos.Demo:Document.NotFoundPage']), $token))['data'], 'nodeAggregateId');
+        $order = array_column(self::json($this->get(self::path($siteNodeId . '/children', self::IN_LIVE + ['filterByNodeType' => 'Neos.Demo:Document.Page,!Neos.Demo:Document.NotFoundPage']), $token))['data'], 'nodeAggregateId');
         self::assertSame([$parent, $copy['nodeAggregateId'], $sibling], $order);
 
         // into another dimension space point
@@ -1087,7 +1097,7 @@ class NodesTest extends ContentRepositoryTestCase
 
     private function mainCollection(string $token, string $pageNodeAggregateId): string
     {
-        $children = self::json($this->get(self::path($pageNodeAggregateId, self::IN_LIVE + ['include' => 'children']), $token))['children'];
+        $children = self::json($this->get(self::path($pageNodeAggregateId . '/children', self::IN_LIVE), $token))['data'];
         return array_column($children, 'nodeAggregateId', 'name')['main'];
     }
 
@@ -1140,6 +1150,17 @@ class NodesTest extends ContentRepositoryTestCase
     {
         $query += ['dimensionSpacePoint' => '{}'];
         return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . self::query(self::withoutWorkspace($query));
+    }
+
+    /**
+     * A listing of what is related to the node: children, descendants, ancestors, references, backreferences, variants
+     *
+     * @param array<string, mixed> $query
+     */
+    private static function relatedPath(string $nodeAggregateId, string $relation, array $query = []): string
+    {
+        $query += ['dimensionSpacePoint' => $relation !== 'variants' ? '{}' : null];
+        return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . '/' . $relation . self::query(self::withoutWorkspace($query));
     }
 
     /**
