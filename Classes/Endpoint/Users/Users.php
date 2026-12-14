@@ -33,10 +33,6 @@ use Psr\Http\Message\ServerRequestInterface;
 
 /**
  * The Neos users
- *
- * As in Neos' user module, everybody with users.read sees all users, but only administrators may change, delete or
- * give roles to every user: others manage the users whose roles are a subset of their own and give only their own
- * roles (AccountPrivileges::mayManage(), ::assignableRoles())
  */
 final readonly class Users
 {
@@ -123,7 +119,7 @@ final readonly class Users
     )]
     public function get(Schema\UserId $userId): UserResponse|NotFoundResponse
     {
-        $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
+        $user = $this->userService->findUserById($userId->toUserId());
         if (!$user instanceof Model\User) {
             return NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
         }
@@ -145,7 +141,7 @@ final readonly class Users
         Schema\UserId $userId,
         #[RequestBody(description: 'The properties to change')] UserUpdate $patch,
     ): UserResponse|NotFoundResponse|ForbiddenResponse|UnprocessableContentResponse {
-        $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
+        $user = $this->userService->findUserById($userId->toUserId());
         if (!$user instanceof Model\User) {
             return NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
         }
@@ -212,7 +208,7 @@ final readonly class Users
         Schema\UserId $userId,
         #[RequestBody(description: 'The new password')] UserPasswordSet $password,
     ): NotFoundResponse|ForbiddenResponse|null {
-        $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
+        $user = $this->userService->findUserById($userId->toUserId());
         if (!$user instanceof Model\User) {
             return NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
         }
@@ -236,7 +232,7 @@ final readonly class Users
     )]
     public function delete(#[AuthContext] ApiCaller $caller, Schema\UserId $userId): NotFoundResponse|ForbiddenResponse|ConflictResponse|null
     {
-        $user = $this->userService->findUserById(Model\UserId::fromString(strtolower($userId->value)));
+        $user = $this->userService->findUserById($userId->toUserId());
         if (!$user instanceof Model\User) {
             return NotFoundResponse::because(sprintf('There is no user with the ID %s', $userId->value));
         }

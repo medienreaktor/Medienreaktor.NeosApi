@@ -107,14 +107,12 @@ class UsersTest extends EndpointTestCase
     }
 
     #[Test]
-    public function findsUsersByUppercaseIds(): void
+    public function userIdsAreLowercase(): void
     {
-        // a UUID's format ignores the case, Neos' user IDs are lowercase
+        // Neos' user IDs are lowercase, and its UserId takes nothing else
         $response = $this->get('/api/users/' . strtoupper($this->adminId), $this->token('manager-machine', 'users.read'));
 
-        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame($this->adminId, self::json($response)['id']);
-        self::assertSame(404, $this->get('/api/users/' . strtoupper(self::UNKNOWN_ID), $this->token('manager-machine', 'users.read'))->getStatusCode());
+        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
     }
 
     #[Test]

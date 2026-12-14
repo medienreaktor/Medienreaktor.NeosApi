@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: host names are lowercase.** A host name with capitals, in a path or a body, is a
   400: Neos matches the request's host, which is lowercase, exactly, so such a domain would
   never match.
+- **Breaking: user IDs are lowercase.** A `userId` with capitals in the path is a 400, no
+  longer the user: Neos' user IDs are lowercase UUIDs, and its `UserId` takes nothing else.
 
 ## [2.0.7] - 2026-11-26
 
