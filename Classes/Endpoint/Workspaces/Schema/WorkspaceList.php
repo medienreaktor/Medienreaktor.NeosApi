@@ -20,9 +20,17 @@ final readonly class WorkspaceList implements ProvidesSchema, \IteratorAggregate
      */
     public array $workspaces;
 
-    public function __construct(Workspace ...$workspaces)
+    private function __construct(Workspace ...$workspaces)
     {
         $this->workspaces = array_values($workspaces);
+    }
+
+    /**
+     * @param iterable<Workspace> $workspaces
+     */
+    public static function from(iterable $workspaces): self
+    {
+        return new self(...(is_array($workspaces) ? array_values($workspaces) : iterator_to_array($workspaces, false)));
     }
 
     public static function schema(): Schema

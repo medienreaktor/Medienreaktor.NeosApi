@@ -20,9 +20,17 @@ final readonly class ChangeList implements ProvidesSchema, \IteratorAggregate
      */
     public array $changes;
 
-    public function __construct(Change ...$changes)
+    private function __construct(Change ...$changes)
     {
         $this->changes = array_values($changes);
+    }
+
+    /**
+     * @param iterable<Change> $changes
+     */
+    public static function from(iterable $changes): self
+    {
+        return new self(...(is_array($changes) ? array_values($changes) : iterator_to_array($changes, false)));
     }
 
     public static function schema(): Schema

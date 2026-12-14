@@ -16,9 +16,14 @@ final readonly class WorkspaceCreatedResponse implements ApiResponseWithHeaders
 {
     use CreatedTrait;
 
-    public function __construct(
+    private function __construct(
         private Workspace $workspace,
     ) {
+    }
+
+    public static function from(Workspace $workspace): self
+    {
+        return new self($workspace);
     }
 
     public static function description(): string

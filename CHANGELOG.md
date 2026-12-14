@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   events read only).
 - **Breaking: node listings are `NodeListingResponse` and `NodeVariantListingResponse`**
   instead of `PaginatedNodeListing` and `NodeVariantListing`, the JSON bodies are unchanged.
+- **Breaking: workspace listings are `WorkspaceListingResponse`,
+  `WorkspaceRoleAssignmentListingResponse`, `ChangeListingResponse` and `EventListingResponse`**
+  instead of `WorkspaceListing`, `WorkspaceRoleAssignmentListing`, `PaginatedChangeListing` and
+  `PaginatedEventListing`, the JSON bodies are unchanged.
 - **Node reads go through Neos' own security**, the content repository's subgraph of the
   token's account, as the Neos backend reads them. The URI path segments of
   `generateNodeUriPathSegment` and `getNodeUriPathSegment` come from Neos'

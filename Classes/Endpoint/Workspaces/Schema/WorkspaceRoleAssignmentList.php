@@ -21,7 +21,7 @@ final readonly class WorkspaceRoleAssignmentList implements ProvidesSchema, \Ite
      */
     public array $assignments;
 
-    public function __construct(WorkspaceRoleAssignment ...$assignments)
+    private function __construct(WorkspaceRoleAssignment ...$assignments)
     {
         $this->assignments = array_values($assignments);
     }

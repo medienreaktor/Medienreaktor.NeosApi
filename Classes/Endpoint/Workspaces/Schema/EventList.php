@@ -20,9 +20,17 @@ final readonly class EventList implements ProvidesSchema, \IteratorAggregate
      */
     public array $events;
 
-    public function __construct(Event ...$events)
+    private function __construct(Event ...$events)
     {
         $this->events = array_values($events);
+    }
+
+    /**
+     * @param iterable<Event> $events
+     */
+    public static function from(iterable $events): self
+    {
+        return new self(...(is_array($events) ? array_values($events) : iterator_to_array($events, false)));
     }
 
     public static function schema(): Schema

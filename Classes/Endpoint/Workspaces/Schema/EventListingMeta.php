@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Workspaces\Schema;
 
+use Neos\ContentRepository\Core\Feature\ContentStreamForking\Event\ContentStreamWasForked;
+use Neos\ContentRepository\Core\SharedModel;
 use Neos\JsonSchema\Nullable;
 use Neos\JsonSchema\ObjectSchema;
 use Neos\JsonSchema\ProvidesSchema;
@@ -17,10 +19,18 @@ use Neos\JsonSchema\Support\ObjectProperties;
  */
 final readonly class EventListingMeta implements ProvidesSchema
 {
-    public function __construct(
+    private function __construct(
         public ContentStreamId $contentStreamId,
         public ?ContentStreamPosition $forkedFrom,
     ) {
+    }
+
+    /**
+     * @param ContentStreamWasForked|null $fork the event the content stream starts with if it was forked, else null
+     */
+    public static function from(SharedModel\Workspace\ContentStreamId $contentStreamId, ?ContentStreamWasForked $fork): self
+    {
+        return new self(ContentStreamId::from($contentStreamId), $fork !== null ? ContentStreamPosition::from($fork) : null);
     }
 
     public static function schema(): Schema

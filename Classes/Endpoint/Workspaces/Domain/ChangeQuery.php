@@ -7,12 +7,10 @@ namespace Neos\Api\Endpoint\Workspaces\Domain;
 use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
 use Neos\Api\Endpoint\Workspaces\Parameter\ChangeTypes;
 use Neos\Api\Endpoint\Workspaces\Schema\Change;
-use Neos\Api\Endpoint\Workspaces\Schema\ChangeList;
-use Neos\Api\Endpoint\Workspaces\Schema\PaginatedChangeListing;
+use Neos\Api\Endpoint\Workspaces\Response\ChangeListingResponse;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Offset;
 use Neos\Api\Shared\Schema\ListingLinks;
-use Neos\Api\Shared\Schema\ListingMeta;
 use Neos\ContentRepository\Core\NodeType\NodeTypeName;
 use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\NodeType;
 use Neos\Neos\PendingChangesProjection;
@@ -52,7 +50,7 @@ final readonly class ChangeQuery
      *
      * @param iterable<PendingChangesProjection\Change> $pendingChanges the workspace's
      */
-    public function page(ServerRequestInterface $request, iterable $pendingChanges, ReadableWorkspace $workspace): PaginatedChangeListing
+    public function page(ServerRequestInterface $request, iterable $pendingChanges, ReadableWorkspace $workspace): ChangeListingResponse
     {
         $nodeTypeManager = $workspace->contentRepository->getNodeTypeManager();
         $nodeTypes = $this->nodeTypes !== null ? NodeType\ExpandedNodeTypeCriteria::create($this->nodeTypes, $nodeTypeManager) : null;
@@ -75,9 +73,9 @@ final readonly class ChangeQuery
             $changes[] = $change;
         }
         usort($changes, static fn (Change $a, Change $b) => self::sortKey($a) <=> self::sortKey($b));
-        return new PaginatedChangeListing(
-            new ChangeList(...array_slice($changes, $this->offset->value, $this->limit->value)),
-            new ListingMeta(count($changes)),
+        return ChangeListingResponse::from(
+            array_slice($changes, $this->offset->value, $this->limit->value),
+            count($changes),
             ListingLinks::for($request, $this->offset, $this->limit, count($changes)),
         );
     }

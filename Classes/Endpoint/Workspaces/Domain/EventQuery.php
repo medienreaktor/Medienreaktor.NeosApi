@@ -8,10 +8,9 @@ use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
 use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
 use Neos\Api\Endpoint\Workspaces\Parameter\EventTypes;
 use Neos\Api\Endpoint\Workspaces\Parameter\SubtreeTags;
+use Neos\Api\Endpoint\Workspaces\Response\EventListingResponse;
 use Neos\Api\Endpoint\Workspaces\Schema\Event;
-use Neos\Api\Endpoint\Workspaces\Schema\EventList;
 use Neos\Api\Endpoint\Workspaces\Schema\EventListingMeta;
-use Neos\Api\Endpoint\Workspaces\Schema\PaginatedEventListing;
 use Neos\Api\Endpoint\Workspaces\Schema\SequenceNumber;
 use Neos\Api\Infrastructure\Json\JsonValues;
 use Neos\Api\Shared\Parameter\Limit;
@@ -115,7 +114,7 @@ final readonly class EventQuery
      * @param EventStreamInterface $contentStream the content stream's events, oldest first
      * @param EventStreamInterface|null $selected the ones of eventTypes() if not null, oldest first, else all of them
      */
-    public function page(ServerRequestInterface $request, EventStreamInterface $contentStream, ?EventStreamInterface $selected, ReadableWorkspace $workspace, EventListingMeta $meta): PaginatedEventListing
+    public function page(ServerRequestInterface $request, EventStreamInterface $contentStream, ?EventStreamInterface $selected, ReadableWorkspace $workspace, EventListingMeta $meta): EventListingResponse
     {
         $selected ??= $contentStream;
         $stream = $this->newestFirst ? $selected->backwards() : $selected;
@@ -299,10 +298,10 @@ final readonly class EventQuery
      * @param list<Event> $events
      * @param int|null $cursor the sequence number of the last event read, null if none was
      */
-    private function listing(ServerRequestInterface $request, array $events, EventListingMeta $meta, bool $hasMore, ?int $cursor): PaginatedEventListing
+    private function listing(ServerRequestInterface $request, array $events, EventListingMeta $meta, bool $hasMore, ?int $cursor): EventListingResponse
     {
-        return new PaginatedEventListing(
-            new EventList(...$events),
+        return EventListingResponse::from(
+            $events,
             $meta,
             $this->newestFirst
                 ? CursorListingLinks::for($request, $this->limit, $hasMore ? $cursor : null)

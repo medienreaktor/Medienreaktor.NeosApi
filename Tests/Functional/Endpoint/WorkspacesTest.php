@@ -646,7 +646,7 @@ class WorkspacesTest extends EndpointTestCase
         }
         self::assertSame(['user', 'group'], $document['components']['schemas']['WorkspaceRoleSubjectType']['enum']);
         self::assertSame(['viewer', 'collaborator', 'manager'], $document['components']['schemas']['WorkspaceRole']['enum']);
-        self::assertSame(['data', 'meta'], array_keys($document['components']['schemas']['WorkspaceRoleAssignmentListing']['properties']));
+        self::assertSame(['data', 'meta'], array_keys($document['components']['schemas']['WorkspaceRoleAssignmentListingResponse']['properties']));
     }
 
     #[Test]
@@ -809,7 +809,7 @@ class WorkspacesTest extends EndpointTestCase
         $operation = $document['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/events']['get'];
         self::assertStringContainsString('-sequenceNumber', $operation['description']);
         self::assertStringContainsString('meta.contentStreamId', $operation['description']);
-        $listing = $document['components']['schemas']['PaginatedEventListing'];
+        $listing = $document['components']['schemas']['EventListingResponse'];
         self::assertSame(['data', 'meta', 'links'], array_keys($listing['properties']));
         $meta = $document['components']['schemas']['EventListingMeta'];
         self::assertSame(['contentStreamId', 'forkedFrom'], $meta['required']);
@@ -819,7 +819,7 @@ class WorkspacesTest extends EndpointTestCase
     #[Test]
     public function aChangeMatchesIfItHasOneOfTheChangeTypes(): void
     {
-        $change = static fn (bool $created, bool $changed, bool $moved, bool $deleted) => new Schema\Change(NodeAggregateId::fromString('node'), null, null, null, $created, $changed, $moved, $deleted, null, null, null);
+        $change = static fn (bool $created, bool $changed, bool $moved, bool $deleted) => new Schema\Change(NodeAggregateId::fromString('node'), null, null, null, $created, $changed, $moved, $deleted);
 
         self::assertTrue(ChangeTypes::fromString('created')->matches($change(true, false, false, false)));
         self::assertTrue(ChangeTypes::fromString('moved,deleted')->matches($change(false, true, false, true)));

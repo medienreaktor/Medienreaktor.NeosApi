@@ -121,7 +121,7 @@ final readonly class Workspaces
     )]
     public function list(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-    ): Schema\WorkspaceListing|NotFoundResponse|ServerErrorResponse {
+    ): Response\WorkspaceListingResponse|NotFoundResponse|ServerErrorResponse {
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
         } catch (ContentRepositoryNotFoundException) {
@@ -144,7 +144,7 @@ final readonly class Workspaces
             );
         }
         ksort($workspaces);
-        return Schema\WorkspaceListing::from(new Schema\WorkspaceList(...array_values($workspaces)));
+        return Response\WorkspaceListingResponse::from($workspaces);
     }
 
     #[Operation(
@@ -297,7 +297,7 @@ final readonly class Workspaces
 
         $created = $contentRepository->findWorkspaceByName($workspaceName)
             ?? throw new \RuntimeException(sprintf('The workspace %s was created, but can\'t be found', $workspaceName->value), 1760280001);
-        return new WorkspaceCreatedResponse(Schema\Workspace::from(
+        return WorkspaceCreatedResponse::from(Schema\Workspace::from(
             $created,
             $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $workspaceName),
             $this->contentRepositoryAuthorizationService->getWorkspacePermissions($contentRepository->id, $workspaceName, $this->securityContext->getRoles(), $user->getId()),
@@ -626,7 +626,7 @@ final readonly class Workspaces
             // checked before, removed meanwhile
             return WorkspaceConflictResponse::removedMeanwhile(sprintf('A selected site or document was removed from the workspace %s meanwhile', $workspaceName->value));
         }
-        return new Schema\PublishingResult($published, Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions));
+        return Schema\PublishingResult::from($published, Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions));
     }
 
     #[Operation(
@@ -710,7 +710,7 @@ final readonly class Workspaces
             // checked before, removed meanwhile
             return WorkspaceConflictResponse::removedMeanwhile(sprintf('A selected site or document was removed from the workspace %s meanwhile', $workspaceName->value));
         }
-        return new Schema\DiscardingResult($discarded, Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions));
+        return Schema\DiscardingResult::from($discarded, Schema\Workspace::from($contentRepository->findWorkspaceByName($found->workspaceName) ?? $found, $this->workspaceService->getWorkspaceMetadata($contentRepository->id, $found->workspaceName), $permissions));
     }
 
     #[Operation(
@@ -787,7 +787,7 @@ final readonly class Workspaces
     public function listRoles(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\WorkspaceName $workspaceName,
-    ): Schema\WorkspaceRoleAssignmentListing|NotFoundResponse|ServerErrorResponse|ForbiddenResponse {
+    ): Response\WorkspaceRoleAssignmentListingResponse|NotFoundResponse|ServerErrorResponse|ForbiddenResponse {
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
         } catch (ContentRepositoryNotFoundException) {
@@ -814,9 +814,9 @@ final readonly class Workspaces
         if (!$workspace->permissions->manage) {
             return ForbiddenResponse::because(sprintf('You may not manage the workspace %s, only its managers see its roles', $workspaceName->value));
         }
-        return Schema\WorkspaceRoleAssignmentListing::from(Schema\WorkspaceRoleAssignmentList::from(
+        return Response\WorkspaceRoleAssignmentListingResponse::from(
             $this->workspaceService->getWorkspaceRoleAssignments($workspace->contentRepository->id, $workspace->workspace->workspaceName),
-        ));
+        );
     }
 
     #[Operation(
@@ -1030,7 +1030,7 @@ final readonly class Workspaces
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
-    ): Schema\PaginatedChangeListing|BadRequestResponse|NotFoundResponse|ServerErrorResponse {
+    ): Response\ChangeListingResponse|BadRequestResponse|NotFoundResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
@@ -1160,7 +1160,7 @@ final readonly class Workspaces
         ?Nodes\Schema\NodeAggregateId $filterByDocument = null,
         #[Parameter(in: 'query', description: 'Only the SubtreeWasTagged and SubtreeWasUntagged events of these tags, comma-separated, e.g. removed for deletions and restorations, disabled for hiding and showing')]
         ?SubtreeTags $filterByTag = null,
-    ): Schema\PaginatedEventListing|BadRequestResponse|NotFoundResponse|ServerErrorResponse|ConflictResponse {
+    ): Response\EventListingResponse|BadRequestResponse|NotFoundResponse|ServerErrorResponse|ConflictResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         if ($sort !== null && !in_array($sort->value, EventQuery::SORTS, true)) {
             return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by %s', $sort->value, implode(' or ', EventQuery::SORTS)));
@@ -1195,8 +1195,7 @@ final readonly class Workspaces
         if ($query->isBefore($firstEvent)) {
             return ConflictResponse::because(sprintf('The events after %d are from an earlier content stream of the workspace %s: it was published, discarded or rebased since, its events start at %d. Start over without after', $after?->value, $workspaceName->value, $firstEvent?->sequenceNumber->value));
         }
-        $fork = $firstEvent !== null ? ContentStreamEvents::forkOf($firstEvent) : null;
-        $meta = new Schema\EventListingMeta(Schema\ContentStreamId::from($contentStreamId), $fork !== null ? Schema\ContentStreamPosition::from($fork) : null);
+        $meta = Schema\EventListingMeta::from($contentStreamId, $firstEvent !== null ? ContentStreamEvents::forkOf($firstEvent) : null);
         $eventTypes = $query->eventTypes();
         return $query->page(
             $request,
