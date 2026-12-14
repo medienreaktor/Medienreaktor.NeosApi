@@ -8,15 +8,20 @@ use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\DataSources\Response\DataSourceResponse;
 use Neos\Api\Endpoint\DataSources\Response\DataSourceListingResponse;
 use Neos\Api\Endpoint\Nodes;
-use Neos\Api\Endpoint\Nodes\Domain\SubgraphResolver;
 use Neos\Api\Endpoint\Workspaces;
+use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
+use Neos\Api\Infrastructure\ContentRepository\DimensionSpacePointFinder;
+use Neos\Api\Infrastructure\ContentRepository\SiteFinder;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\Arguments;
 use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Api\Shared\Response\ServerErrorResponse;
-use Neos\ContentRepository\Core\Projection\ContentGraph\Node;
+use Neos\ContentRepository\Core\SharedModel;
+use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
+use Neos\ContentRepositoryRegistry\Exception\ContentRepositoryNotFoundException;
+use Neos\ContentRepositoryRegistry\Exception\InvalidConfigurationException;
 use Neos\Flow\ObjectManagement\ObjectManagerInterface;
 use Neos\Neos\Service\Controller\DataSourceController;
 use Neos\Neos\Service\DataSource\DataSourceInterface;
@@ -35,7 +40,10 @@ final readonly class DataSources
 {
     public function __construct(
         private ObjectManagerInterface $objectManager,
-        private SubgraphResolver $subgraphResolver,
+        private ContentRepositoryRegistry $contentRepositoryRegistry,
+        private ContentSubgraphs $contentSubgraphs,
+        private DimensionSpacePointFinder $dimensionSpacePointFinder,
+        private SiteFinder $siteFinder,
         private LoggerInterface $logger,
     ) {
     }
@@ -89,9 +97,38 @@ final readonly class DataSources
             }
             $node = null;
         } else {
-            $node = $this->node($nodeAggregateId, $contentRepositoryId, $workspaceName, $dimensionSpacePoint);
-            if (!$node instanceof Node) {
-                return $node;
+            // a syntax error is a 400 before anything is looked up
+            try {
+                $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
+                return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+            }
+            $id = $contentRepositoryId?->toContentRepositoryId() ?? $this->siteFinder->findDefault()?->getConfiguration()->contentRepositoryId;
+            if ($id === null) {
+                return NotFoundResponse::because('There is no default site to read the node in, give contentRepositoryId');
+            }
+            try {
+                $contentRepository = $this->contentRepositoryRegistry->get($id);
+            } catch (ContentRepositoryNotFoundException) {
+                return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $id->value));
+            } catch (InvalidConfigurationException) {
+                return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $id->value));
+            }
+            $point ??= $this->dimensionSpacePointFinder->findDefault($contentRepository);
+            if ($point === null) {
+                return BadRequestResponse::because(sprintf('The content repository %s has no site whose default dimension space point applies, give dimensionSpacePoint', $id->value));
+            }
+            if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
+                return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $id->value));
+            }
+            $workspace = $workspaceName?->toWorkspaceName() ?? SharedModel\Workspace\WorkspaceName::forLive();
+            $subgraph = $this->contentSubgraphs->findIn($contentRepository, $workspace, $point, excludeDisabled: false);
+            if ($subgraph === null) {
+                return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $id->value));
+            }
+            $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
+            if ($node === null) {
+                return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
             }
         }
         // the parameter only validates the arguments, see Arguments
@@ -103,17 +140,5 @@ final readonly class DataSources
             $this->logger->error(sprintf('The data source %s failed: %s', $dataSourceId->value, $throwable->getMessage()), ['exception' => $throwable]);
             return ServerErrorResponse::because(sprintf('The data source %s failed', $dataSourceId->value));
         }
-    }
-
-    private function node(Nodes\Schema\NodeAggregateId $nodeAggregateId, ?ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId, ?Workspaces\Schema\WorkspaceName $workspaceName, ?Nodes\Schema\DimensionSpacePoint $dimensionSpacePoint): Node|NotFoundResponse|BadRequestResponse
-    {
-        return $this->subgraphResolver->resolveNode(
-            $contentRepositoryId,
-            $nodeAggregateId->toNodeAggregateId(),
-            $workspaceName,
-            $dimensionSpacePoint,
-            excludeDisabled: false,
-            withoutContentRepository: 'There is no default site to read the node in, give contentRepositoryId',
-        );
     }
 }

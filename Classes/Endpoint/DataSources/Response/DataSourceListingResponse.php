@@ -19,7 +19,7 @@ final readonly class DataSourceListingResponse implements ApiResponse, ProvidesS
 {
     use SuccessfulTrait;
 
-    public function __construct(
+    private function __construct(
         public DataSourceList $data,
         public ListingMeta $meta,
     ) {
