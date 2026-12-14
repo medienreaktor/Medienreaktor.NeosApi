@@ -6,7 +6,9 @@ namespace Neos\Api\Tests\Functional\Endpoint;
 
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\ORM\EntityManagerInterface;
+use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\Neos\Domain\Service\UserService;
+use Neos\Utility\ObjectAccess;
 use PHPUnit\Framework\Attributes\Test;
 
 class NodeTypesTest extends EndpointTestCase
@@ -207,6 +209,25 @@ class NodeTypesTest extends EndpointTestCase
     {
         self::assertSame(404, $this->get('/api/cr/unknown/nodetypes', $this->token('editor-machine', 'nodetypes.read'))->getStatusCode());
         self::assertSame(404, $this->get('/api/cr/unknown/nodetypes/Neos.Neos:Document', $this->token('editor-machine', 'nodetypes.read'))->getStatusCode());
+    }
+
+    #[Test]
+    public function contentRepositoriesThatCantBeBuiltAreServerErrors(): void
+    {
+        $registry = $this->objectManager->get(ContentRepositoryRegistry::class);
+        $settings = ObjectAccess::getProperty($registry, 'settings', true);
+        $broken = $settings;
+        $broken['contentRepositories']['broken'] = ['preset' => 'nonexistent'];
+        $registry->injectSettings($broken);
+        try {
+            foreach (['/api/cr/broken/nodetypes', '/api/cr/broken/nodetypes/Neos.Neos:Document'] as $path) {
+                $response = $this->get($path, $this->token('editor-machine', 'nodetypes.read'));
+                self::assertSame(500, $response->getStatusCode(), (string)$response->getBody());
+                self::assertSame('The content repository broken can\'t be built, its configuration is invalid', self::json($response)['detail']);
+            }
+        } finally {
+            $registry->injectSettings($settings);
+        }
     }
 
     #[Test]

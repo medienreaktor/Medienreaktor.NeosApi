@@ -7,14 +7,17 @@ namespace Neos\Api\Endpoint\NodeTypes;
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\NodeTypes\Response\NodeTypeListingResponse;
 use Neos\Api\Endpoint\NodeTypes\Response\NodeTypeResponse;
-use Neos\Api\Infrastructure\ContentRepository\ContentRepositoryFinder;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\IncludePaths;
 use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\Api\Shared\Response\NotFoundResponse;
+use Neos\Api\Shared\Response\ServerErrorResponse;
 use Neos\Api\Shared\Schema\AcceptLanguage;
 use Neos\ContentRepository\Core;
+use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
+use Neos\ContentRepositoryRegistry\Exception\ContentRepositoryNotFoundException;
+use Neos\ContentRepositoryRegistry\Exception\InvalidConfigurationException;
 use Neos\Flow\Annotations as Flow;
 use Neos\OpenApi\Attributes\Operation;
 use Neos\OpenApi\Attributes\Parameter;
@@ -35,7 +38,7 @@ final readonly class NodeTypes
      * @param array<mixed>|null $groups
      */
     public function __construct(
-        private ContentRepositoryFinder $contentRepositoryFinder,
+        private ContentRepositoryRegistry $contentRepositoryRegistry,
         #[Flow\InjectConfiguration(path: 'nodeTypes.groups', package: 'Neos.Neos')]
         ?array $groups,
     ) {
@@ -59,15 +62,18 @@ final readonly class NodeTypes
         #[Parameter(in: 'query', description: 'What to include beyond the node types\' own fields, comma-separated: properties, references, configuration, allowedChildNodeTypes, tetheredChildNodes')]
         ?IncludePaths $include = null,
         #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
-    ): NodeTypeListingResponse|NotFoundResponse|BadRequestResponse {
+    ): NodeTypeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::INCLUDE_PATHS);
         if ($unsupported !== []) {
             return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', self::INCLUDE_PATHS)));
         }
-        $nodeTypeManager = $this->contentRepositoryFinder->find($contentRepositoryId->toContentRepositoryId())?->getNodeTypeManager();
-        if ($nodeTypeManager === null) {
+        try {
+            $nodeTypeManager = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId())->getNodeTypeManager();
+        } catch (ContentRepositoryNotFoundException) {
             return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $superType = $filterBySuperType;
         if ($superType !== null && !$nodeTypeManager->hasNodeType($superType->value)) {
@@ -110,10 +116,13 @@ final readonly class NodeTypes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Schema\NodeTypeName $nodeTypeName,
         #[Parameter(in: 'header', name: 'Accept-Language')] ?AcceptLanguage $acceptLanguage = null,
-    ): NodeTypeResponse|NotFoundResponse {
-        $nodeTypeManager = $this->contentRepositoryFinder->find($contentRepositoryId->toContentRepositoryId())?->getNodeTypeManager();
-        if ($nodeTypeManager === null) {
+    ): NodeTypeResponse|NotFoundResponse|ServerErrorResponse {
+        try {
+            $nodeTypeManager = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId())->getNodeTypeManager();
+        } catch (ContentRepositoryNotFoundException) {
             return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $nodeType = $nodeTypeManager->getNodeType($nodeTypeName->value);
         if ($nodeType === null) {
