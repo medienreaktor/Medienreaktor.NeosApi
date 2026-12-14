@@ -160,21 +160,22 @@ final readonly class AssetTags
         if (!$tag instanceof Model\Tag) {
             return NotFoundResponse::because(sprintf('There is no asset tag with the ID %s', $assetTagId->value));
         }
-        // the tag and its descendants, parents before their children
+        // removing the tag removes its descendants as well (orphanRemoval), but not from the assets, whose join table
+        // keeps the tags from being deleted: the tag and its descendants are removed from the assets first, as Neos'
+        // media browser does for the tag alone
         $subtree = [$tag];
         for ($i = 0; $i < count($subtree); $i++) {
             array_push($subtree, ...$subtree[$i]->getChildren()->toArray());
         }
-        // deepest first: the children remove orphans (orphanRemoval) anyway, but not from the assets
-        foreach (array_reverse($subtree) as $removed) {
+        foreach ($subtree as $removed) {
             /** @var iterable<Model\Asset> $assets */
             $assets = $this->assetRepository->findByTag($removed);
             foreach ($assets as $asset) {
                 $asset->removeTag($removed);
                 $this->assetRepository->update($asset);
             }
-            $this->tagRepository->remove($removed);
         }
+        $this->tagRepository->remove($tag);
         $this->persistenceManager->persistAll();
         return null;
     }
