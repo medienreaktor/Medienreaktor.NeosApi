@@ -86,9 +86,7 @@ use Neos\ContentRepositoryRegistry\Exception\InvalidConfigurationException;
 use Neos\Flow\I18n\Exception\InvalidLocaleIdentifierException;
 use Neos\Flow\I18n\Locale;
 use Neos\Flow\Security;
-use Neos\Neos\Domain;
 use Neos\Neos\Domain\Exception\TetheredNodesCannotBePartiallyCopied;
-use Neos\Neos\Domain\Repository\SiteRepository;
 use Neos\Neos\Domain\Service\NodeDuplication\NodeAggregateIdMapping;
 use Neos\Neos\Domain\Service\NodeDuplicationService;
 use Neos\Neos\Domain\Service\NodeTypeNameFactory;
@@ -118,7 +116,6 @@ final readonly class Nodes
 
     public function __construct(
         private ContentRepositoryRegistry $contentRepositoryRegistry,
-        private SiteRepository $siteRepository,
         private Security\Context $securityContext,
         private ContentRepositoryAuthorizationService $contentRepositoryAuthorizationService,
         private PropertyValues $propertyValues,
@@ -132,10 +129,10 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes',
         method: 'GET',
         summary: 'List nodes',
-        description: 'A page of the nodes in the workspace and dimension space point: with filterByHierarchy the nodes below a node (type childOf its direct child nodes, in their order unless sorted, type descendantOf all of them), with filterByReference the nodes that reference a node, a node once per reference. The two can\'t be combined, each is a query of its own. With filterByNodeAggregateId the nodes with these ids, in their order, all on one page unless limit is given, e.g. to read the labels of several nodes in one request: ids of nodes the workspace and dimension space point don\'t have, or the account may not read, are left out (no 404), filterByNodeType applies, filterByHierarchy, filterByReference, filterByProperty, search and sort can\'t be combined with it. Without any of them, all nodes below the site node of the default site (Neos.Neos.defaultSiteNodeName, else the first online site), a 404 if it isn\'t in the content repository. filterByNodeType, filterByProperty and search narrow them down. sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. include, hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Hidden nodes are visible as in getNode.',
+        description: 'A page of the nodes in the workspace and dimension space point: with filterByHierarchy the nodes below a node (type childOf its direct child nodes, in their order unless sorted, type descendantOf all of them), with filterByReference the nodes that reference a node, a node once per reference. The two can\'t be combined, each is a query of its own. With filterByNodeAggregateId the nodes with these ids, in their order, all on one page unless limit is given, e.g. to read the labels of several nodes in one request: ids of nodes the workspace and dimension space point don\'t have, or the account may not read, are left out (no 404), filterByNodeType applies, filterByHierarchy, filterByReference, filterByProperty, search and sort can\'t be combined with it. Without any of them, all nodes of the workspace and dimension space point (below the root node Neos.Neos:Sites), the sites\' nodes included. filterByNodeType, filterByProperty and search narrow them down. sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. include, hasChildrenOfNodeType and includeRemoved work as in getNode, for each node. Hidden nodes are visible as in getNode.',
         operationId: 'listNodes',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -143,11 +140,10 @@ final readonly class Nodes
     )]
     public function list(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The workspace to read the nodes in, live if omitted')]
-        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON. If omitted, the content repository\'s only one, else the default one of the default site (Neos.Neos.defaultSiteNodeName, else the first online site) if it is in the content repository, else a 400')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
         #[Parameter(in: 'query', description: 'The nodes below a node: filterByHierarchy[type] childOf (its direct child nodes) or descendantOf (all nodes below it) and filterByHierarchy[nodeAggregateId]. Not with filterByReference')]
         ?HierarchyFilter $filterByHierarchy = null,
         #[Parameter(in: 'query', description: 'The nodes that reference a node: filterByReference[nodeAggregateId], optionally filterByReference[name] for the references of that name only. Not with filterByHierarchy')]
@@ -210,7 +206,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -222,24 +218,10 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
-        $workspace = $workspaceName?->toWorkspaceName() ?? SharedModel\Workspace\WorkspaceName::forLive();
+        $workspace = $workspaceName->toWorkspaceName();
         try {
             $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
         } catch (WorkspaceDoesNotExist | AccessDenied) {
@@ -270,20 +252,10 @@ final readonly class Nodes
                     return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $entryPointId->value, $workspace->value, $point->toJson()));
                 }
             } else {
-                // the site node of the default site, as SiteNodeUtility::findSiteNodeBySite() finds it
-                try {
-                    $site = $this->siteRepository->findDefault();
-                } catch (Domain\Exception) {
-                    // a configured default site that is missing or offline
-                    $site = null;
-                }
-                if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                    return NotFoundResponse::because(sprintf('The default site isn\'t in the content repository %s, give filterByHierarchy or filterByReference', $contentRepository->id->value));
-                }
-                $sitesNode = $subgraph->findRootNodeByType(NodeTypeNameFactory::forSites());
-                $entryPoint = $sitesNode !== null ? $subgraph->findNodeByPath($site->getNodeName()->toNodeName(), $sitesNode->aggregateId) : null;
+                // the whole workspace: all nodes below the root of the sites
+                $entryPoint = $subgraph->findRootNodeByType(NodeTypeNameFactory::forSites());
                 if ($entryPoint === null) {
-                    return NotFoundResponse::because(sprintf('There is no site node of the site %s in the workspace %s and the dimension space point %s', $site->getNodeName()->value, $workspace->value, $point->toJson()));
+                    return NotFoundResponse::because(sprintf('There is no root node %s in the workspace %s', NodeTypeNameFactory::NAME_SITES, $workspace->value));
                 }
             }
             $found = $query->find($entryPoint, $subgraph);
@@ -293,7 +265,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes',
         method: 'POST',
         summary: 'Create a node',
         description: 'Creates a node of the node type below the parent in the workspace, with the dimension space point as its origin (CreateNodeAggregateWithNode): before the succeeding sibling, else as the parent\'s last child, with the given aggregate id, else a new one. The properties are set as for updateNodeProperties, over the node type\'s defaults, a document without uriPathSegment gets one from its title as in the Neos backend. The references are set as for updateNodeReferences right after the node is created: if they can\'t be (e.g. an unknown target), it\'s a 422 and the node stays without them. Tethered child nodes (e.g. a page\'s main collection) are created with it, with the ids of tetheredDescendantNodeAggregateIds by node path, else new ones: a client that knows them in advance can create content in them right away. A path the node type has no tethered descendant at, or an id given twice or the node\'s own, is a 422. An unknown, abstract or root node type, one the parent doesn\'t allow below it, a sibling that isn\'t a child of the parent or properties that can\'t be written are a 422, an aggregate id that is taken a 409. Whether the account may create the node there is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the new node as getNode returns it without include.',
@@ -304,15 +276,14 @@ final readonly class Nodes
     )]
     public function create(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        #[Parameter(in: 'query', description: 'The workspace to create the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[RequestBody(description: 'The node')] NodeCreate $newNode,
-        #[Parameter(in: 'query', description: 'The dimension space point to create the node in, its origin, as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to create the node in, its origin, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): NodeCreatedResponse|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -324,20 +295,6 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
@@ -438,7 +395,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}',
         method: 'GET',
         summary: 'Get a node',
         description: 'A node in the workspace and dimension space point with its properties and what is included: with include=references its references, with children its direct child nodes in their order, with variants the node in its other origin dimension space points (its content variants, not the points that only fall back to it), in the order of the content dimensions, with ancestors the nodes above it up to its site node, nearest first (the parent first, the content repository\'s root left out), e.g. for a breadcrumb: the labels of the documents among them, reversed, with hasChildren whether it has child nodes (of the node types of hasChildrenOfNodeType), e.g. for a tree. children.references and variants.references include their references as well, children.hasChildren whether the children have child nodes, references.node the referenced nodes in the references. Hidden nodes are visible to accounts that may see them in every workspace, live included, as in the Neos backend; isHidden tells them apart. Deleted nodes (soft removed, tagged removed, until the deletion is published and the grace period is over) are only found with includeRemoved, e.g. for a trash, so are the ones below and above them in what is included; their tags or inheritedTags contain removed. The account\'s node privileges apply as always.',
@@ -449,11 +406,10 @@ final readonly class Nodes
     )]
     public function get(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to read the node in, live if omitted')]
-        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON. If omitted, the content repository\'s only one, else the default one of the default site (Neos.Neos.defaultSiteNodeName, else the first online site) if it is in the content repository, else a 400')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
         #[Parameter(in: 'query', description: 'What to include beyond the node\'s own fields, comma-separated: references, references.node, children, children.references, children.hasChildren, variants, variants.references, ancestors, hasChildren')]
         ?IncludePaths $include = null,
         #[Parameter(in: 'query', description: 'With include=hasChildren or children.hasChildren, only child nodes of these node types count, comma-separated, a ! in front excludes a type, as filterByNodeType of listNodes. All if omitted. Unknown node types are a 400')]
@@ -473,7 +429,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -485,24 +441,10 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
-        $workspace = $workspaceName?->toWorkspaceName() ?? SharedModel\Workspace\WorkspaceName::forLive();
+        $workspace = $workspaceName->toWorkspaceName();
         try {
             $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
         } catch (WorkspaceDoesNotExist | AccessDenied) {
@@ -525,7 +467,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/properties',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/properties',
         method: 'PATCH',
         summary: 'Change the properties of a node',
         description: 'Sets the given properties of the node in the workspace and dimension space point (SetNodeProperties) and leaves the others as they are, null unsets one. The body is the properties by name, the response the node as getNode returns it without include. Properties the node type doesn\'t declare or values that don\'t fit their type are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node in the workspace is up to its workspace roles and node privileges (else a 403), as in the Neos backend.',
@@ -536,17 +478,16 @@ final readonly class Nodes
     )]
     public function updateProperties(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to change the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'The properties to change by name')] NodePropertiesUpdate $properties,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -558,20 +499,6 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
@@ -620,7 +547,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/uripathsegment',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/uripathsegment',
         method: 'POST',
         summary: 'Generate the URI path segment of a document',
         description: 'Sets the uriPathSegment property of the document in the workspace and dimension space point to one generated from the text, else from its label (usually its title), as the Neos backend\'s "sync" button does (NodeUriPathSegmentGenerator): transliterated in the language of the node\'s origin, the dimension space point whose content it shows (ä becomes ae in German), lowercase, with dashes. Not unique among its siblings, the backend\'s isn\'t either. Like updateNodeProperties otherwise, the response is the node as getNode returns it without include. A node that isn\'t a document with a uriPathSegment property or nothing to generate it from (e.g. a text "!!!") is a 422.',
@@ -631,16 +558,15 @@ final readonly class Nodes
     )]
     public function generateUriPathSegment(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to change the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'What to generate it from, {} for the label')] NodeUriPathSegmentGenerate $source,
-        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -652,20 +578,6 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
@@ -721,7 +633,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/uripathsegment',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/uripathsegment',
         method: 'GET',
         summary: 'Preview the URI path segment of a node',
         description: 'The uriPathSegment generateNodeUriPathSegment would set, without setting it, e.g. while a title is typed: generated from the text, else from the node\'s label (usually its title), transliterated in the language of the node\'s origin in the same way. As there, a node that isn\'t a document with a uriPathSegment property or nothing to generate it from (e.g. a text "!!!") is a 422.',
@@ -732,17 +644,16 @@ final readonly class Nodes
     )]
     public function getUriPathSegment(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to read the node in, live if omitted')]
-        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
         #[Parameter(in: 'query', description: 'The text to generate it from, e.g. a title not saved yet. If omitted or blank, the node\'s label (usually its title)')]
         ?string $text = null,
     ): Schema\UriPathSegment|NotFoundResponse|BadRequestResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -754,24 +665,10 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
-        $workspace = $workspaceName?->toWorkspaceName() ?? SharedModel\Workspace\WorkspaceName::forLive();
+        $workspace = $workspaceName->toWorkspaceName();
         try {
             $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
         } catch (WorkspaceDoesNotExist | AccessDenied) {
@@ -802,7 +699,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/references',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/references',
         method: 'PATCH',
         summary: 'Change the references of a node',
         description: 'Sets the given references of the node in the workspace and dimension space point (SetNodeReferences): each name\'s list replaces all of its references, in its order, an empty list removes them, the names left out stay as they are. The body is the references by name as Node has them, e.g. {"relatedPages": [{"nodeAggregateId": "…"}]}, a reference\'s properties are optional and in the form of node properties. References the node type doesn\'t declare, targets that don\'t exist or aren\'t in the dimension space point, ones the reference doesn\'t allow (its node types or maxItems), or properties that can\'t be written are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node with its references, as getNode returns it with include=references.',
@@ -813,17 +710,16 @@ final readonly class Nodes
     )]
     public function updateReferences(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to change the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'The references to change by name')] NodeReferencesUpdate $references,
         ServerRequestInterface $request,
-        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -835,20 +731,6 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
@@ -896,7 +778,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}',
         method: 'DELETE',
         summary: 'Delete a node',
         description: 'Removes the node with everything below it in the workspace and dimension space point and the points that fall back to it (e.g. en_UK showing en_US), not in the others, as the Neos backend does: it is soft removed (tagged removed), and becomes a hard removal once it is published and no other workspace has changes to it, after a grace period (Neos.Neos.softRemoval.garbageCollectionGracePeriod), until then restoreNode undoes it. Removed nodes are read nowhere, a removed node is a 404 as an unknown one. A node shown with the content of another point is removed in this one only, it doesn\'t show the other\'s content again. Tethered nodes (e.g. a page\'s main collection) can only be removed with their parent, they and root nodes are a 422. Whether the account may remove the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend.',
@@ -907,15 +789,14 @@ final readonly class Nodes
     )]
     public function delete(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to delete the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
-        #[Parameter(in: 'query', description: 'The dimension space point to delete the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        Schema\NodeAggregateId $nodeAggregateId,
+        #[Parameter(in: 'query', description: 'The dimension space point to delete the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): NotFoundResponse|BadRequestResponse|ForbiddenResponse|UnprocessableContentResponse|null|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -927,20 +808,6 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
@@ -975,7 +842,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/tags/{tag}',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/tags/{tag}',
         method: 'PUT',
         summary: 'Tag a node',
         description: 'Tags the node and everything below it in the workspace and dimension space point and the points that fall back to it (TagSubtree), as the Neos backend does: disabled hides it (isHidden), other tags may be matched by node privileges. Nothing happens if the node has the tag already. removed is a 422, deleteNode removes nodes. disabled on a tethered node (e.g. a page\'s main collection) is a 422. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it without include.',
@@ -986,19 +853,18 @@ final readonly class Nodes
     )]
     public function tag(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         Schema\SubtreeTag $tag,
-        #[Parameter(in: 'query', description: 'The workspace to tag the node in, required: changing live directly is rarely what is meant')]
-        Workspaces\Schema\WorkspaceName $workspaceName,
-        #[Parameter(in: 'query', description: 'The dimension space point to tag the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to tag the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|UnprocessableContentResponse|ServerErrorResponse {
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
             return UnprocessableContentResponse::because('Nodes can\'t be tagged removed, deleteNode removes them');
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1010,20 +876,6 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
@@ -1054,7 +906,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/tags/{tag}',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/tags/{tag}',
         method: 'DELETE',
         summary: 'Untag a node',
         description: 'Removes the tag from the node and everything below it in the workspace and dimension space point and the points that fall back to it (UntagSubtree), as the Neos backend does: untagging disabled shows it again. A tag the node doesn\'t have itself is a 404, also one it only inherits from an ancestor (inheritedTags), untag that one instead. removed is a 422: removed nodes aren\'t found, restoreNode restores them. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it without include.',
@@ -1065,12 +917,11 @@ final readonly class Nodes
     )]
     public function untag(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
         Schema\SubtreeTag $tag,
-        #[Parameter(in: 'query', description: 'The workspace to untag the node in, required: changing live directly is rarely what is meant')]
-        Workspaces\Schema\WorkspaceName $workspaceName,
-        #[Parameter(in: 'query', description: 'The dimension space point to untag the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to untag the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|UnprocessableContentResponse|ServerErrorResponse {
         // removed nodes aren't found, restoring them is up to restore()
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
@@ -1078,7 +929,7 @@ final readonly class Nodes
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1090,20 +941,6 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
@@ -1132,7 +969,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/restore',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/restore',
         method: 'POST',
         summary: 'Restore a deleted node',
         description: 'Undoes deleteNode as Neos\' trash does: the node is restored in all dimension space points it was deleted in, with everything below it, and so are its deleted ancestors, so it has its place in the tree again. Only while the deletion is soft, until it is published and the grace period (Neos.Neos.softRemoval.garbageCollectionGracePeriod) is over, afterwards the node is gone, a 404 as an unknown one. Before publishing, discarding the workspace\'s changes undoes the deletion as well. A node that isn\'t deleted itself (also one inside a deleted node, restore that one) is a 409, as is a workspace that is outdated (rebase it first). Whether the account may restore the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend.',
@@ -1143,9 +980,8 @@ final readonly class Nodes
     )]
     public function restore(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to restore the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
     ): NotFoundResponse|ForbiddenResponse|ConflictResponse|ServerErrorResponse|null {
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
@@ -1188,7 +1024,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/nodetype',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/nodetype',
         method: 'PUT',
         summary: 'Change the node type of a node',
         description: 'Changes the node type of the node in the workspace, in all of its dimension space points (ChangeNodeAggregateType), as the Neos backend does: properties the new node type doesn\'t declare are removed, its defaults are set for the ones the node doesn\'t have, its tethered child nodes are created, and child nodes it doesn\'t allow are deleted as with deleteNode (soft, restoreNode restores them). The same node type changes nothing. An unknown, abstract or root node type, one the parent doesn\'t allow, or a root or tethered node (e.g. a page\'s main collection) are a 422, a child node with the name of one of the new type\'s tethered child nodes a 409. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node in the dimension space point as getNode returns it without include.',
@@ -1199,16 +1035,15 @@ final readonly class Nodes
     )]
     public function changeNodeType(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to change the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'The new node type')] NodeTypeChange $change,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, the change is to all of them, as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, the change is to all of them, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1220,20 +1055,6 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
@@ -1277,7 +1098,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/move',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/move',
         method: 'POST',
         summary: 'Move a node',
         description: 'Moves the node with everything below it in the workspace (MoveNodeAggregate), as the Neos backend does: below parentNodeAggregateId as its last child, or before succeedingSiblingNodeAggregateId (below its parent, or below parentNodeAggregateId if given, of which it must be a child). In other dimension space points the node type\'s options.moveNodeStrategy decides: gatherAll (Neos\' default for documents, and if there is none) moves all of its variants, scatter (for content) only the one in this very point, not even in the points that fall back to it (e.g. en_UK showing en_US), gatherSpecializations the ones in this point and its specializations. Neither parent nor sibling is a 400, an unknown one a 404. A root or tethered node, a parent that doesn\'t allow the node, one inside the node itself, or a sibling that isn\'t a child of the parent are a 422, a parent that isn\'t in all the points to move in or has a child of the same name a 409. Whether the account may move the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it without include.',
@@ -1288,19 +1109,18 @@ final readonly class Nodes
     )]
     public function move(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to move the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'Where to move the node')] NodeMove $target,
-        #[Parameter(in: 'query', description: 'The dimension space point to move the node in, the others as its moveNodeStrategy says, as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to move the node in, the others as its moveNodeStrategy says, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         if ($target->parentNodeAggregateId === null && $target->succeedingSiblingNodeAggregateId === null) {
             return BadRequestResponse::because('Give parentNodeAggregateId or succeedingSiblingNodeAggregateId, or both');
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1312,20 +1132,6 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
@@ -1380,7 +1186,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/variants',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/variants',
         method: 'GET',
         summary: 'List the variants of a node',
         description: 'The node in each dimension space point it has a variant of its own in (not the points that only fall back to one), each read in its point, in the order of the content dimensions: all of them, unlike getNode\'s include=variants, which are the others. Variants the account may not read are left out, a node without any it may read is a 404. meta.coveredDimensionSpacePoints are all points the node is shown in, its variants\' and the ones that fall back to them (e.g. en_UK showing en_US), in which the account may read it, in the order of the content dimensions. include works as in getNode, for each variant. Hidden nodes are visible as in getNode.',
@@ -1391,9 +1197,8 @@ final readonly class Nodes
     )]
     public function listVariants(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
+        Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to read the variants in, live if omitted')]
-        ?Workspaces\Schema\WorkspaceName $workspaceName = null,
         #[Parameter(in: 'query', description: 'What to include beyond each variant\'s own fields, comma-separated: references, children, children.references')]
         ?IncludePaths $include = null,
     ): NodeVariantListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
@@ -1409,7 +1214,7 @@ final readonly class Nodes
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $workspace = $workspaceName?->toWorkspaceName() ?? SharedModel\Workspace\WorkspaceName::forLive();
+        $workspace = $workspaceName->toWorkspaceName();
         try {
             $contentGraph = $contentRepository->getContentGraph($workspace);
         } catch (WorkspaceDoesNotExist | AccessDenied) {
@@ -1439,7 +1244,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/variants',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/variants',
         method: 'POST',
         summary: 'Create a variant of a node',
         description: 'Copies the node as read in the workspace and dimension space point (its origin\'s content, e.g. en_US for a node shining through in en_UK) to the dimension space point of the body, a variant of its own there (CreateNodeVariant), as the Neos backend does: its tethered child nodes are varied with it, and so are its ancestors that aren\'t in that point yet (as when translating a document), top-down, so it has a parent there. A tethered node is varied with its nearest ancestor that isn\'t tethered. With copyContent, the content below it (not documents) is varied as well. Each variant is a command of its own, if one fails, the ones before it stay. A body dimensionSpacePoint that is invalid or not one of the content repository is a 422, a node that has a variant in that point already a 409, a root node a 422. Whether the account may create the variants is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node in the new point as getNode returns it without include.',
@@ -1450,16 +1255,15 @@ final readonly class Nodes
     )]
     public function createVariant(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to create the variant in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'Where to create the variant')] NodeVariantCreate $variant,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): NodeCreatedResponse|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1471,20 +1275,6 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
@@ -1530,7 +1320,7 @@ final readonly class Nodes
     }
 
     #[Operation(
-        path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/copy',
+        path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/copy',
         method: 'POST',
         summary: 'Copy a node',
         description: 'Copies the node as read in the workspace and dimension space point, with everything below it, below the parent of the body in the workspace, as the Neos backend\'s paste does (Neos\' NodeDuplicationService): as the parent\'s last child or before succeedingSiblingNodeAggregateId, in targetDimensionSpacePoint (its origin, the point the node is read in if omitted), with new aggregate ids, its properties, references and tags (e.g. disabled). A copied document gets the uriPathSegment of the original, with -1, -2, … if a sibling has it already. Each node is a command of its own, if one fails, the ones before it stay. A parent or sibling that isn\'t in the target point (or that the account may not read), a sibling that isn\'t a child of the parent, a parent that doesn\'t allow the node, or a body targetDimensionSpacePoint that is invalid or not one of the content repository are a 422, a copy that conflicts with what is there (e.g. a node name taken, tethered nodes that can\'t be copied alone) a 409. Whether the account may create the nodes is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the copy as getNode returns it without include, in the target point.',
@@ -1541,16 +1331,15 @@ final readonly class Nodes
     )]
     public function copy(
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
-        Schema\NodeAggregateId $nodeAggregateId,
-        #[Parameter(in: 'query', description: 'The workspace to copy the node in, required: changing live directly is rarely what is meant')]
         Workspaces\Schema\WorkspaceName $workspaceName,
+        Schema\NodeAggregateId $nodeAggregateId,
         #[RequestBody(description: 'Where to put the copy')] NodeCopy $target,
-        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON. If omitted, as for getNode')]
-        ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
+        #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions')]
+        Schema\DimensionSpacePoint $dimensionSpacePoint,
     ): NodeCreatedResponse|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
         // the parameters' syntax first, a 400 before anything is looked up
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
+            $point = $dimensionSpacePoint->toDimensionSpacePoint();
         } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
             return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
         }
@@ -1562,24 +1351,10 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if ($point === null && count($points) === 1) {
-            $point = array_values($points->points)[0];
-        } elseif ($point === null) {
-            try {
-                $site = $this->siteRepository->findDefault();
-            } catch (Domain\Exception) {
-                // a configured default site that is missing or offline
-                $site = null;
-            }
-            if ($site === null || !$site->getConfiguration()->contentRepositoryId->equals($contentRepository->id)) {
-                return BadRequestResponse::because(sprintf('The content repository %s has several dimension space points and the default site isn\'t in it, give dimensionSpacePoint', $contentRepository->id->value));
-            }
-            $point = $site->getConfiguration()->defaultDimensionSpacePoint;
-        }
         if (!$points->contains($point)) {
             return BadRequestResponse::because(sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
         }
-        $workspace = $workspaceName?->toWorkspaceName() ?? SharedModel\Workspace\WorkspaceName::forLive();
+        $workspace = $workspaceName->toWorkspaceName();
         try {
             $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
         } catch (WorkspaceDoesNotExist | AccessDenied) {

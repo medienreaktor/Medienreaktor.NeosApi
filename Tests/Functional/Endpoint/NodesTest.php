@@ -57,7 +57,7 @@ class NodesTest extends ContentRepositoryTestCase
         $token = $this->token('nobody-machine', 'nodes.read');
         // their schemas reject them
         self::assertSame(400, $this->get(self::nodePath('Not_An_Id'), $token)->getStatusCode());
-        self::assertSame(400, $this->get('/api/cr/Not-An-Id/nodes/some-node', $token)->getStatusCode());
+        self::assertSame(400, $this->get('/api/cr/Not-An-Id/workspaces/live/nodes/some-node?dimensionSpacePoint=%7B%7D', $token)->getStatusCode());
         foreach (['workspaceName' => 'Not A Workspace', 'dimensionSpacePoint' => 'de'] as $name => $value) {
             self::assertSame(400, $this->get(self::nodePath('some-node', [$name => $value]), $token)->getStatusCode(), $name);
             self::assertSame(400, $this->get(self::listPath([$name => $value]), $token)->getStatusCode(), $name);
@@ -111,27 +111,27 @@ class NodesTest extends ContentRepositoryTestCase
     public function copiesNodesOnlyInAGivenWorkspace(): void
     {
         $token = $this->token('editor-machine', 'nodes.create');
-        $path = self::nodePath('some-node') . '/copy';
+        $path = '/api/cr/unknown/workspaces/user-editor/nodes/some-node/copy';
 
-        $response = $this->post($path . '?workspaceName=user-editor', $token, ['parentNodeAggregateId' => 'other-node', 'succeedingSiblingNodeAggregateId' => 'third-node', 'targetDimensionSpacePoint' => '{"language":"de"}']);
+        $response = $this->post($path . '?dimensionSpacePoint=%7B%7D', $token, ['parentNodeAggregateId' => 'other-node', 'succeedingSiblingNodeAggregateId' => 'third-node', 'targetDimensionSpacePoint' => '{"language":"de"}']);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
 
-        // no default workspace for changes
+        // no default dimension space point
         self::assertSame(400, $this->post($path, $token, ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
         // their schemas reject them: no parent, not an id, not a point, unknown fields
         foreach ([[], ['parentNodeAggregateId' => 'Not_An_Id'], ['parentNodeAggregateId' => 'other-node', 'targetDimensionSpacePoint' => 'de'], ['parentNodeAggregateId' => 'other-node', 'nodeName' => 'x']] as $body) {
-            self::assertSame(400, $this->post($path . '?workspaceName=user-editor', $token, $body)->getStatusCode(), (string)json_encode($body));
+            self::assertSame(400, $this->post($path . '?dimensionSpacePoint=%7B%7D', $token, $body)->getStatusCode(), (string)json_encode($body));
         }
 
         // changing isn't enough, only editors may create nodes
-        $response = $this->post($path . '?workspaceName=user-editor', $this->token('editor-machine', 'nodes.update'), ['parentNodeAggregateId' => 'other-node']);
+        $response = $this->post($path . '?dimensionSpacePoint=%7B%7D', $this->token('editor-machine', 'nodes.update'), ['parentNodeAggregateId' => 'other-node']);
         self::assertSame(403, $response->getStatusCode(), (string)$response->getBody());
         self::assertStringContainsString('nodes.create', self::json($response)['detail']);
-        self::assertSame(403, $this->post($path . '?workspaceName=user-editor', $this->token('nobody-machine', 'nodes.create'), ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
-        self::assertSame(401, $this->post($path . '?workspaceName=user-editor', null, ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
+        self::assertSame(403, $this->post($path . '?dimensionSpacePoint=%7B%7D', $this->token('nobody-machine', 'nodes.create'), ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
+        self::assertSame(401, $this->post($path . '?dimensionSpacePoint=%7B%7D', null, ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
 
-        $post = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/copy']['post'];
+        $post = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/copy']['post'];
         self::assertSame('copyNode', $post['operationId']);
         self::assertArrayHasKey('Location', $post['responses']['201']['headers']);
     }
@@ -151,7 +151,7 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertStringContainsString('nodes.read', self::json($response)['detail']);
         self::assertSame(401, $this->get(self::uriPathSegmentPath('some-node', []), null)->getStatusCode());
 
-        $operations = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/uripathsegment'];
+        $operations = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/uripathsegment'];
         self::assertSame(['getNodeUriPathSegment', 'generateNodeUriPathSegment'], [$operations['get']['operationId'], $operations['post']['operationId']]);
     }
 
@@ -252,7 +252,7 @@ class NodesTest extends ContentRepositoryTestCase
     #[Test]
     public function documentsOnlyObjectFiltersAsDeepObjects(): void
     {
-        $parameters = array_column(self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/nodes']['get']['parameters'], null, 'name');
+        $parameters = array_column(self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes']['get']['parameters'], null, 'name');
 
         foreach (['filterByHierarchy', 'filterByReference'] as $name) {
             self::assertSame('deepObject', $parameters[$name]['style'] ?? null, $name);
@@ -292,14 +292,13 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
         self::assertSame(404, $this->patch(self::propertiesPath('some-node', ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{"language":"de"}']), $token, $body)->getStatusCode());
 
-        // no default workspace for changes
-        $response = $this->patch(self::propertiesPath('some-node'), $token, $body);
+        // no default dimension space point
+        $response = $this->patch(self::propertiesPath('some-node', ['dimensionSpacePoint' => null]), $token, $body);
         self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertStringContainsString('workspaceName', (string)$response->getBody());
 
-        $parameters = array_column(self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/properties']['patch']['parameters'], null, 'name');
-        self::assertTrue($parameters['workspaceName']['required']);
-        self::assertFalse($parameters['dimensionSpacePoint']['required'] ?? false);
+        $parameters = array_column(self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/properties']['patch']['parameters'], null, 'name');
+        self::assertSame(['path', true], [$parameters['workspaceName']['in'], $parameters['workspaceName']['required']]);
+        self::assertTrue($parameters['dimensionSpacePoint']['required']);
     }
 
     #[Test]
@@ -344,8 +343,8 @@ class NodesTest extends ContentRepositoryTestCase
         // the title if there is no text
         self::assertSame(404, $this->post(self::uriPathSegmentPath('some-node', ['workspaceName' => 'user-editor']), $token, [])->getStatusCode());
 
-        // no default workspace for changes
-        self::assertSame(400, $this->post(self::uriPathSegmentPath('some-node', []), $token, [])->getStatusCode());
+        // no default dimension space point
+        self::assertSame(400, $this->post(self::uriPathSegmentPath('some-node', ['dimensionSpacePoint' => null]), $token, [])->getStatusCode());
         // its schema rejects it
         self::assertSame(400, $this->post(self::uriPathSegmentPath('some-node', ['workspaceName' => 'user-editor']), $token, ['text' => 42])->getStatusCode());
     }
@@ -376,12 +375,11 @@ class NodesTest extends ContentRepositoryTestCase
         $all = $body + ['succeedingSiblingNodeAggregateId' => 'other-node', 'nodeAggregateId' => 'new-node'];
         self::assertSame(404, $this->post(self::listPath(['workspaceName' => 'user-editor']), $token, $all)->getStatusCode());
 
-        // no default workspace for changes
-        $response = $this->post(self::listPath([]), $token, $body);
+        // no default dimension space point
+        $response = $this->post(self::listPath(['dimensionSpacePoint' => null]), $token, $body);
         self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertStringContainsString('workspaceName', (string)$response->getBody());
 
-        $post = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/nodes']['post'];
+        $post = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes']['post'];
         self::assertSame('createNode', $post['operationId']);
         self::assertArrayHasKey('Location', $post['responses']['201']['headers']);
     }
@@ -438,13 +436,12 @@ class NodesTest extends ContentRepositoryTestCase
             self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
         }
 
-        // no default workspace for changes
-        $response = $this->delete(self::nodePath('some-node'), $token);
+        // no default dimension space point
+        $response = $this->delete(self::nodePath('some-node', ['dimensionSpacePoint' => null]), $token);
         self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertStringContainsString('workspaceName', (string)$response->getBody());
         self::assertSame(400, $this->delete(self::nodePath('Not_An_Id', ['workspaceName' => 'user-editor']), $token)->getStatusCode());
 
-        $delete = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/nodes/{nodeAggregateId}']['delete'];
+        $delete = self::json($this->get('/api/openapi.json', null))['paths']['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}']['delete'];
         self::assertSame('deleteNode', $delete['operationId']);
         self::assertArrayHasKey('204', $delete['responses']);
     }
@@ -476,9 +473,9 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
         self::assertSame(404, $this->delete(self::tagsPath('some-node', $workspace, 'disabled'), $token)->getStatusCode());
 
-        // no default workspace for changes
-        self::assertSame(400, $this->put(self::tagsPath('some-node', [], 'disabled'), $token, [])->getStatusCode());
-        self::assertSame(400, $this->delete(self::tagsPath('some-node', [], 'disabled'), $token)->getStatusCode());
+        // no default dimension space point
+        self::assertSame(400, $this->put(self::tagsPath('some-node', ['dimensionSpacePoint' => null], 'disabled'), $token, [])->getStatusCode());
+        self::assertSame(400, $this->delete(self::tagsPath('some-node', ['dimensionSpacePoint' => null], 'disabled'), $token)->getStatusCode());
 
         // removed is up to deleteNode and the trash
         foreach ([$this->put(self::tagsPath('some-node', $workspace, 'removed'), $token, []), $this->delete(self::tagsPath('some-node', $workspace, 'removed'), $token)] as $response) {
@@ -493,10 +490,10 @@ class NodesTest extends ContentRepositoryTestCase
 
         // idempotent like asset tags: PUT on the tag, no POST with a body
         $paths = self::json($this->get('/api/openapi.json', null))['paths'];
-        self::assertArrayNotHasKey('/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/tags', $paths);
-        self::assertSame(['put', 'delete'], array_keys($paths['/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/tags/{tag}']));
-        self::assertSame('tagNode', $paths['/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/tags/{tag}']['put']['operationId']);
-        self::assertArrayNotHasKey('requestBody', $paths['/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/tags/{tag}']['put']);
+        self::assertArrayNotHasKey('/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/tags', $paths);
+        self::assertSame(['put', 'delete'], array_keys($paths['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/tags/{tag}']));
+        self::assertSame('tagNode', $paths['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/tags/{tag}']['put']['operationId']);
+        self::assertArrayNotHasKey('requestBody', $paths['/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/tags/{tag}']['put']);
     }
 
     #[Test]
@@ -520,8 +517,6 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
 
-        // no default workspace for changes
-        self::assertSame(400, $this->post(self::restorePath('some-node', []), $token, [])->getStatusCode());
         self::assertSame(400, $this->post(self::restorePath('Not_An_Id', ['workspaceName' => 'user-editor']), $token, [])->getStatusCode());
     }
 
@@ -547,8 +542,8 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
 
-        // no default workspace for changes
-        self::assertSame(400, $this->put(self::nodeTypePath('some-node', []), $token, $body)->getStatusCode());
+        // no default dimension space point
+        self::assertSame(400, $this->put(self::nodeTypePath('some-node', ['dimensionSpacePoint' => null]), $token, $body)->getStatusCode());
         // their schemas reject them
         foreach ([[], ['nodeType' => ''], $body + ['strategy' => 'delete']] as $invalid) {
             self::assertSame(400, $this->put(self::nodeTypePath('some-node', ['workspaceName' => 'user-editor']), $token, $invalid)->getStatusCode(), (string)json_encode($invalid));
@@ -580,8 +575,8 @@ class NodesTest extends ContentRepositoryTestCase
             self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
         }
 
-        // no default workspace for changes
-        self::assertSame(400, $this->post(self::movePath('some-node', []), $token, ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
+        // no default dimension space point
+        self::assertSame(400, $this->post(self::movePath('some-node', ['dimensionSpacePoint' => null]), $token, ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
 
         $response = $this->post($path, $token, ['nodeName' => 'x']);
         self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
@@ -614,8 +609,8 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
 
-        // no default workspace for changes
-        self::assertSame(400, $this->patch(self::referencesPath('some-node', []), $token, $body)->getStatusCode());
+        // no default dimension space point
+        self::assertSame(400, $this->patch(self::referencesPath('some-node', ['dimensionSpacePoint' => null]), $token, $body)->getStatusCode());
         // the body's schema rejects anything but a map, e.g. a list
         self::assertSame(400, $this->patch(self::referencesPath('some-node', ['workspaceName' => 'user-editor']), $token, [['nodeAggregateId' => 'other-node']])->getStatusCode());
     }
@@ -643,8 +638,8 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
 
-        // no default workspace for changes
-        self::assertSame(400, $this->post(self::variantsPath('some-node', []), $token, ['dimensionSpacePoint' => '{"language":"de"}'])->getStatusCode());
+        // no default dimension space point
+        self::assertSame(400, $this->post(self::variantsPath('some-node', ['dimensionSpacePoint' => null]), $token, ['dimensionSpacePoint' => '{"language":"de"}'])->getStatusCode());
         // their schemas reject them: no target, not a point
         foreach ([[], ['dimensionSpacePoint' => 'de'], ['dimensionSpacePoint' => '{"language":"de"}', 'copyContent' => 'yes']] as $body) {
             self::assertSame(400, $this->post($path, $token, $body)->getStatusCode(), (string)json_encode($body));
@@ -706,18 +701,18 @@ class NodesTest extends ContentRepositoryTestCase
             null,
             null,
         );
-        $query = '?workspaceName=user-editor&dimensionSpacePoint=%7B%22language%22%3A%22de%22%7D';
+        $query = '?dimensionSpacePoint=%7B%22language%22%3A%22de%22%7D';
 
         $created = NodeCreatedResponse::node($node)->headers()['Location'];
         self::assertSame('nodes/new-node' . $query, $created);
-        self::assertSame('/api/cr/default/nodes/new-node' . $query, (string)UriResolver::resolve(new Uri('/api/cr/default/nodes?workspaceName=user-editor'), new Uri($created)));
+        self::assertSame('/api/cr/default/workspaces/user-editor/nodes/new-node' . $query, (string)UriResolver::resolve(new Uri('/api/cr/default/workspaces/user-editor/nodes'), new Uri($created)));
 
         $variant = NodeCreatedResponse::variant($node)->headers()['Location'];
         self::assertSame('../new-node' . $query, $variant);
-        self::assertSame('/api/cr/default/nodes/new-node' . $query, (string)UriResolver::resolve(new Uri('/api/cr/default/nodes/new-node/variants?workspaceName=user-editor'), new Uri($variant)));
+        self::assertSame('/api/cr/default/workspaces/user-editor/nodes/new-node' . $query, (string)UriResolver::resolve(new Uri('/api/cr/default/workspaces/user-editor/nodes/new-node/variants'), new Uri($variant)));
 
         $copy = NodeCreatedResponse::copy($node)->headers()['Location'];
-        self::assertSame('/api/cr/default/nodes/new-node' . $query, (string)UriResolver::resolve(new Uri('/api/cr/default/nodes/original-node/copy?workspaceName=user-editor'), new Uri($copy)));
+        self::assertSame('/api/cr/default/workspaces/user-editor/nodes/new-node' . $query, (string)UriResolver::resolve(new Uri('/api/cr/default/workspaces/user-editor/nodes/original-node/copy'), new Uri($copy)));
     }
 
     #[Test]
@@ -726,8 +721,8 @@ class NodesTest extends ContentRepositoryTestCase
         $this->requireLiveWorkspaceAndAdministrator();
         $siteNodeId = $this->siteNodeId();
 
-        // the entry point for getNode, in live and the site's default dimension space point if omitted
-        $response = $this->get(self::path($siteNodeId, []), $this->token('admin-machine', 'nodes.read'));
+        // the entry point for getNode
+        $response = $this->get(self::path($siteNodeId, self::IN_LIVE), $this->token('admin-machine', 'nodes.read'));
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame(['Neos.Demo:Document.Homepage', 'live', '{"language":"en_US"}'], [self::json($response)['nodeType'], self::json($response)['workspaceName'], self::json($response)['dimensionSpacePoint']]);
 
@@ -752,7 +747,7 @@ class NodesTest extends ContentRepositoryTestCase
         $page = self::json($response);
         $id = $page['nodeAggregateId'];
         self::assertMatchesRegularExpression('/^document-page-\d{3}$/', $page['properties']['uriPathSegment']);
-        self::assertSame('nodes/' . $id . '?workspaceName=live&dimensionSpacePoint=%7B%22language%22%3A%22en_US%22%7D', $response->getHeaderLine('Location'));
+        self::assertSame('nodes/' . $id . '?dimensionSpacePoint=%7B%22language%22%3A%22en_US%22%7D', $response->getHeaderLine('Location'));
 
         // references the node type doesn't declare, before anything is created
         $response = $this->post(self::path('', $inLive), $token, ['nodeType' => 'Neos.Demo:Document.Page', 'parentNodeAggregateId' => $siteNodeId, 'references' => ['unknownReference' => []]]);
@@ -770,7 +765,7 @@ class NodesTest extends ContentRepositoryTestCase
         }
         $response = $this->post(self::path($id . '/variants', $inLive), $token, ['dimensionSpacePoint' => '{"language":"de"}']);
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('../' . $id . '?workspaceName=live&dimensionSpacePoint=%7B%22language%22%3A%22de%22%7D', $response->getHeaderLine('Location'));
+        self::assertSame('../' . $id . '?dimensionSpacePoint=%7B%22language%22%3A%22de%22%7D', $response->getHeaderLine('Location'));
         self::assertSame('{"language":"de"}', self::json($response)['dimensionSpacePoint']);
 
         $response = $this->get(self::path($id . '/variants', ['workspaceName' => 'live']), $token);
@@ -1024,7 +1019,7 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
         $copy = self::json($response);
         self::assertNotSame($parent, $copy['nodeAggregateId']);
-        self::assertSame('../' . $copy['nodeAggregateId'] . '?workspaceName=live&dimensionSpacePoint=%7B%22language%22%3A%22en_US%22%7D', $response->getHeaderLine('Location'));
+        self::assertSame('../' . $copy['nodeAggregateId'] . '?dimensionSpacePoint=%7B%22language%22%3A%22en_US%22%7D', $response->getHeaderLine('Location'));
         // the uriPathSegment of the original is taken by it
         self::assertSame(['Parent', 'parent-1'], [$copy['properties']['title'], $copy['properties']['uriPathSegment']]);
         $children = self::json($this->get(self::path($copy['nodeAggregateId'], self::IN_LIVE + ['include' => 'children']), $token))['children'];
@@ -1126,7 +1121,7 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function path(string $below, array $query): string
     {
-        return '/api/cr/default/nodes' . ($below !== '' ? '/' . $below : '') . self::query($query);
+        return self::nodesPath('default', $query) . ($below !== '' ? '/' . $below : '') . self::query(self::withoutWorkspace($query));
     }
 
     /**
@@ -1134,7 +1129,8 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function listPath(array $query): string
     {
-        return '/api/cr/unknown/nodes' . self::query($query);
+        $query += ['dimensionSpacePoint' => '{}'];
+        return self::nodesPath('unknown', $query) . self::query(self::withoutWorkspace($query));
     }
 
     /**
@@ -1142,7 +1138,8 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function nodePath(string $nodeAggregateId, array $query = []): string
     {
-        return '/api/cr/unknown/nodes/' . rawurlencode($nodeAggregateId) . self::query($query);
+        $query += ['dimensionSpacePoint' => '{}'];
+        return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . self::query(self::withoutWorkspace($query));
     }
 
     /**
@@ -1150,7 +1147,8 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function propertiesPath(string $nodeAggregateId, array $query = []): string
     {
-        return '/api/cr/unknown/nodes/' . rawurlencode($nodeAggregateId) . '/properties' . self::query($query);
+        $query += ['dimensionSpacePoint' => '{}'];
+        return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . '/properties' . self::query(self::withoutWorkspace($query));
     }
 
     /**
@@ -1158,7 +1156,8 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function tagsPath(string $nodeAggregateId, array $query, ?string $tag = null): string
     {
-        return '/api/cr/unknown/nodes/' . rawurlencode($nodeAggregateId) . '/tags' . ($tag !== null ? '/' . rawurlencode($tag) : '') . self::query($query);
+        $query += ['dimensionSpacePoint' => '{}'];
+        return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . '/tags' . ($tag !== null ? '/' . rawurlencode($tag) : '') . self::query(self::withoutWorkspace($query));
     }
 
     /**
@@ -1166,7 +1165,7 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function restorePath(string $nodeAggregateId, array $query): string
     {
-        return '/api/cr/unknown/nodes/' . rawurlencode($nodeAggregateId) . '/restore' . self::query($query);
+        return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . '/restore' . self::query(self::withoutWorkspace($query));
     }
 
     /**
@@ -1174,7 +1173,8 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function uriPathSegmentPath(string $nodeAggregateId, array $query): string
     {
-        return '/api/cr/unknown/nodes/' . rawurlencode($nodeAggregateId) . '/uripathsegment' . self::query($query);
+        $query += ['dimensionSpacePoint' => '{}'];
+        return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . '/uripathsegment' . self::query(self::withoutWorkspace($query));
     }
 
     /**
@@ -1182,7 +1182,8 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function nodeTypePath(string $nodeAggregateId, array $query): string
     {
-        return '/api/cr/unknown/nodes/' . rawurlencode($nodeAggregateId) . '/nodetype' . self::query($query);
+        $query += ['dimensionSpacePoint' => '{}'];
+        return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . '/nodetype' . self::query(self::withoutWorkspace($query));
     }
 
     /**
@@ -1190,7 +1191,8 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function movePath(string $nodeAggregateId, array $query): string
     {
-        return '/api/cr/unknown/nodes/' . rawurlencode($nodeAggregateId) . '/move' . self::query($query);
+        $query += ['dimensionSpacePoint' => '{}'];
+        return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . '/move' . self::query(self::withoutWorkspace($query));
     }
 
     /**
@@ -1198,7 +1200,8 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function referencesPath(string $nodeAggregateId, array $query): string
     {
-        return '/api/cr/unknown/nodes/' . rawurlencode($nodeAggregateId) . '/references' . self::query($query);
+        $query += ['dimensionSpacePoint' => '{}'];
+        return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . '/references' . self::query(self::withoutWorkspace($query));
     }
 
     /**
@@ -1206,7 +1209,28 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function variantsPath(string $nodeAggregateId, array $query): string
     {
-        return '/api/cr/unknown/nodes/' . rawurlencode($nodeAggregateId) . '/variants' . self::query($query);
+        $query += ['dimensionSpacePoint' => '{}'];
+        return self::nodesPath('unknown', $query) . '/' . rawurlencode($nodeAggregateId) . '/variants' . self::query(self::withoutWorkspace($query));
+    }
+
+    /**
+     * The nodes of the workspace of the query (workspaceName, live if it has none), which is a path segment
+     *
+     * @param array<string, mixed> $query
+     */
+    private static function nodesPath(string $contentRepositoryId, array $query): string
+    {
+        return '/api/cr/' . $contentRepositoryId . '/workspaces/' . rawurlencode((string)($query['workspaceName'] ?? 'live')) . '/nodes';
+    }
+
+    /**
+     * @param array<string, mixed> $query
+     * @return array<string, mixed>
+     */
+    private static function withoutWorkspace(array $query): array
+    {
+        unset($query['workspaceName']);
+        return $query;
     }
 
     /**
@@ -1214,6 +1238,8 @@ class NodesTest extends ContentRepositoryTestCase
      */
     private static function query(array $query): string
     {
+        // null leaves a parameter out
+        $query = array_filter($query, static fn (mixed $value) => $value !== null);
         return $query !== [] ? '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986) : '';
     }
 }

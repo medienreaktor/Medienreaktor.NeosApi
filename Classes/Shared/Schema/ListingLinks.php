@@ -49,7 +49,7 @@ final readonly class ListingLinks implements ProvidesSchema
     public static function schema(): Schema
     {
         static $schema = null;
-        $link = static fn (string $description) => StringSchema::create(description: $description, examples: ['https://example.com/api/cr/default/nodes?offset=25&limit=25']);
+        $link = static fn (string $description) => StringSchema::create(description: $description, examples: ['https://example.com/api/users?offset=25&limit=25']);
         return $schema ??= ObjectSchema::create(
             description: 'The URLs of the pages, the request with another offset',
             properties: ObjectProperties::create(

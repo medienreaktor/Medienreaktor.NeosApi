@@ -26,7 +26,7 @@ final readonly class NodeCreatedResponse implements ApiResponseWithHeaders
     }
 
     /**
-     * For POST …/cr/{contentRepositoryId}/nodes, relative to …/cr/{contentRepositoryId}/
+     * For POST …/workspaces/{workspaceName}/nodes, relative to …/workspaces/{workspaceName}/
      */
     public static function node(Node $node): self
     {
@@ -34,7 +34,7 @@ final readonly class NodeCreatedResponse implements ApiResponseWithHeaders
     }
 
     /**
-     * For POST …/nodes/{nodeAggregateId}/variants, relative to …/nodes/{nodeAggregateId}/
+     * For POST …/workspaces/{workspaceName}/nodes/{nodeAggregateId}/variants, relative to …/nodes/{nodeAggregateId}/
      */
     public static function variant(Node $node): self
     {
@@ -42,7 +42,7 @@ final readonly class NodeCreatedResponse implements ApiResponseWithHeaders
     }
 
     /**
-     * For POST …/nodes/{nodeAggregateId}/copy, relative to …/nodes/{nodeAggregateId}/
+     * For POST …/workspaces/{workspaceName}/nodes/{nodeAggregateId}/copy, relative to …/nodes/{nodeAggregateId}/
      */
     public static function copy(Node $node): self
     {
@@ -56,7 +56,7 @@ final readonly class NodeCreatedResponse implements ApiResponseWithHeaders
 
     public static function locationDescription(): string
     {
-        return 'The URI of the new node in its workspace and dimension space point, relative to the request URI';
+        return 'The URI of the new node in its dimension space point, relative to the request URI';
     }
 
     public static function bodyType(): TypeReference
@@ -74,7 +74,7 @@ final readonly class NodeCreatedResponse implements ApiResponseWithHeaders
         return ['Location' => sprintf(
             '%s?%s',
             $this->path,
-            http_build_query(['workspaceName' => $this->node->workspaceName->value, 'dimensionSpacePoint' => $this->node->dimensionSpacePoint->value], '', '&', PHP_QUERY_RFC3986),
+            http_build_query(['dimensionSpacePoint' => $this->node->dimensionSpacePoint->value], '', '&', PHP_QUERY_RFC3986),
         )];
     }
 }
