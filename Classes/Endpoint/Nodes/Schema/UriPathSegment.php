@@ -17,9 +17,14 @@ use Neos\JsonSchema\Support\ObjectProperties;
  */
 final readonly class UriPathSegment implements ProvidesSchema
 {
-    public function __construct(
+    private function __construct(
         public string $uriPathSegment,
     ) {
+    }
+
+    public static function fromString(string $uriPathSegment): self
+    {
+        return new self($uriPathSegment);
     }
 
     public static function schema(): Schema
@@ -29,7 +34,7 @@ final readonly class UriPathSegment implements ProvidesSchema
             description: 'A URI path segment as generateNodeUriPathSegment would set it',
             properties: ObjectProperties::create(
                 uriPathSegment: StringSchema::create(
-                    description: 'Transliterated in the language of the dimension space point, lowercase, with dashes',
+                    description: 'Transliterated in the language of the node\'s origin, lowercase, with dashes',
                     examples: ['ueber-uns'],
                     minLength: 1,
                 ),

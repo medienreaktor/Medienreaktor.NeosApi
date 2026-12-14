@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Infrastructure\ContentRepository;
+namespace Neos\Api\Endpoint\Nodes\Domain;
 
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;

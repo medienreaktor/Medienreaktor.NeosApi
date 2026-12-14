@@ -7,16 +7,12 @@ namespace Neos\Api\Endpoint\Nodes\Domain;
 use Neos\Api\Endpoint\Nodes\Parameter\HierarchyFilter;
 use Neos\Api\Endpoint\Nodes\Parameter\HierarchyFilterType;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
-use Neos\Api\Endpoint\Nodes\Parameter\NodeTypeCriteria;
-use Neos\Api\Endpoint\Nodes\Parameter\PropertyCriteria;
 use Neos\Api\Endpoint\Nodes\Parameter\ReferenceFilter;
 use Neos\Api\Endpoint\Nodes\Parameter\SearchTerm;
 use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
-use Neos\Api\Infrastructure\ContentRepository\FlatDescendantNodes;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Offset;
 use Neos\Api\Shared\Parameter\Sort;
-use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\ContentRepository\Core\NodeType\NodeTypeManager;
 use Neos\ContentRepository\Core\Projection\ContentGraph;
 use Neos\ContentRepository\Core\Projection\ContentGraph\ContentSubgraphInterface;
@@ -34,7 +30,7 @@ final readonly class NodeQuery
     /**
      * The sort fields besides properties.<name>, as the node's timestamps
      */
-    private const array SORT_TIMESTAMPS = [
+    public const array SORT_TIMESTAMPS = [
         'timestamps.created' => Filter\Ordering\TimestampField::CREATED,
         'timestamps.lastModified' => Filter\Ordering\TimestampField::LAST_MODIFIED,
         'timestamps.originalCreated' => Filter\Ordering\TimestampField::ORIGINAL_CREATED,
@@ -56,50 +52,26 @@ final readonly class NodeQuery
     }
 
     /**
-     * The query, a 400 if both filterByHierarchy and filterByReference are given, filterByNodeAggregateId with any of
-     * them, filterByProperty, search or sort, or the sort, filterByProperty or the syntax of filterByNodeType is
-     * invalid. The node types are checked by find(), they are the ones of the entry point's content repository
+     * The query of listNodes' parameters, filterByNodeType and filterByProperty parsed already. Which ones can't be
+     * combined, the sort fields and the node types are up to the endpoint, see unsupportedSortFields() and
+     * unknownNodeTypes()
      */
     public static function create(
         ?HierarchyFilter $hierarchy,
         ?ReferenceFilter $reference,
-        ?NodeTypeCriteria $nodeTypes,
+        ?Filter\NodeType\NodeTypeCriteria $nodeTypes,
         ?NodeAggregateIds $nodeAggregateIds,
-        ?PropertyCriteria $properties,
+        ?Filter\PropertyValue\Criteria\PropertyValueCriteriaInterface $propertyValue,
         ?SearchTerm $search,
         ?Sort $sort,
         Offset $offset,
         Limit $limit,
-    ): self|BadRequestResponse {
-        if ($hierarchy !== null && $reference !== null) {
-            return BadRequestResponse::because('filterByHierarchy and filterByReference can\'t be combined');
-        }
-        if ($nodeAggregateIds !== null) {
-            $others = array_keys(array_filter(['filterByHierarchy' => $hierarchy, 'filterByReference' => $reference, 'filterByProperty' => $properties, 'search' => $search, 'sort' => $sort]));
-            if ($others !== []) {
-                return BadRequestResponse::because(sprintf('filterByNodeAggregateId can\'t be combined with %s', implode(', ', $others)));
-            }
-        }
-        $invalidSort = self::invalidSort($sort);
-        if ($invalidSort !== null) {
-            return $invalidSort;
-        }
-        try {
-            $propertyValue = $properties !== null ? Filter\PropertyValue\PropertyValueCriteriaParser::parse($properties->value) : null;
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
-        }
-        try {
-            $nodeTypeCriteria = $nodeTypes?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
-            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
-        }
+    ): self {
         return new self(
             $hierarchy,
             $reference,
             $nodeAggregateIds,
-            $nodeTypeCriteria,
+            $nodeTypes,
             $search !== null ? Filter\SearchTerm\SearchTerm::fulltext($search->value) : null,
             $propertyValue,
             self::ordering($sort),
@@ -107,6 +79,20 @@ final readonly class NodeQuery
             $offset,
             $limit,
         );
+    }
+
+    /**
+     * The fields of the sort the nodes can't be sorted by, none if it can sort by them all: properties.<name> and
+     * the SORT_TIMESTAMPS
+     *
+     * @return list<string>
+     */
+    public static function unsupportedSortFields(?Sort $sort): array
+    {
+        return array_values(array_filter(
+            array_column($sort?->fields() ?? [], 'field'),
+            static fn (string $field) => !isset(self::SORT_TIMESTAMPS[$field]) && preg_match('/^properties\.[a-zA-Z0-9_]+$/', $field) !== 1,
+        ));
     }
 
     /**
@@ -120,17 +106,12 @@ final readonly class NodeQuery
 
     /**
      * The page of the nodes of filterByNodeAggregateId found in the subgraph, in the order of the ids, and the total;
-     * ids of nodes the subgraph doesn't have, or the account may not read, are left out. A 400 if a node type of
-     * filterByNodeType doesn't exist
+     * ids of nodes the subgraph doesn't have, or the account may not read, are left out
      *
-     * @return array{list<ContentGraph\Node>, int}|BadRequestResponse
+     * @return array{list<ContentGraph\Node>, int}
      */
-    public function findByNodeAggregateIds(ContentSubgraphInterface $subgraph, NodeTypeManager $nodeTypeManager): array|BadRequestResponse
+    public function findByNodeAggregateIds(ContentSubgraphInterface $subgraph, NodeTypeManager $nodeTypeManager): array
     {
-        $unknownNodeTypes = $this->nodeTypes !== null ? self::unknownNodeTypes($this->nodeTypes, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
         $nodeTypes = $this->nodeTypes !== null ? Filter\NodeType\ExpandedNodeTypeCriteria::create($this->nodeTypes, $nodeTypeManager) : null;
         $nodes = [];
         foreach ($this->nodeAggregateIds?->toNodeAggregateIds() ?? [] as $nodeAggregateId) {
@@ -151,20 +132,15 @@ final readonly class NodeQuery
     }
 
     /**
-     * The page of nodes found from the entry point and the total, a 400 if a node type of filterByNodeType doesn't
-     * exist
+     * The page of nodes found from the entry point and the total
      *
      * @param ContentGraph\Node $entryPoint the node of entryPoint(), else the default site node
      * @param ContentSubgraphInterface $subgraph the one the entry point was found in
      * @param FlatDescendantNodes|null $flatDescendantNodes finds the descendant nodes without walking the tree, where it can
-     * @return array{list<ContentGraph\Node>, int}|BadRequestResponse
+     * @return array{list<ContentGraph\Node>, int}
      */
-    public function find(ContentGraph\Node $entryPoint, ContentSubgraphInterface $subgraph, NodeTypeManager $nodeTypeManager, ?FlatDescendantNodes $flatDescendantNodes = null): array|BadRequestResponse
+    public function find(ContentGraph\Node $entryPoint, ContentSubgraphInterface $subgraph, ?FlatDescendantNodes $flatDescendantNodes = null): array
     {
-        $unknownNodeTypes = $this->nodeTypes !== null ? self::unknownNodeTypes($this->nodeTypes, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
         if ($this->hierarchy?->type === HierarchyFilterType::CHILD_OF) {
             $childNodesFilter = Filter\FindChildNodesFilter::create($this->nodeTypes, $this->searchTerm, $this->propertyValue, $this->ordering, $this->pagination);
             return [
@@ -212,15 +188,6 @@ final readonly class NodeQuery
             [...$nodeTypes->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypes->explicitlyDisallowedNodeTypeNames->toStringArray()],
             static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
         ));
-    }
-
-    private static function invalidSort(?Sort $sort): ?BadRequestResponse
-    {
-        $unknown = array_filter(
-            array_column($sort?->fields() ?? [], 'field'),
-            static fn (string $field) => !isset(self::SORT_TIMESTAMPS[$field]) && preg_match('/^properties\.[a-zA-Z0-9_]+$/', $field) !== 1,
-        );
-        return $unknown !== [] ? BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unknown), implode(', ', array_keys(self::SORT_TIMESTAMPS)))) : null;
     }
 
     private static function ordering(?Sort $sort): ?Filter\Ordering\Ordering

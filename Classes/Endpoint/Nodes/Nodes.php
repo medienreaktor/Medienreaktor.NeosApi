@@ -7,6 +7,7 @@ namespace Neos\Api\Endpoint\Nodes;
 use Behat\Transliterator\Transliterator;
 use Doctrine\DBAL\Connection;
 use Neos\Api\Endpoint\ContentRepositories;
+use Neos\Api\Endpoint\Nodes\Domain\FlatDescendantNodesFactory;
 use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
 use Neos\Api\Endpoint\Nodes\Domain\NodeMoveCommand;
 use Neos\Api\Endpoint\Nodes\Domain\NodeQuery;
@@ -28,8 +29,9 @@ use Neos\Api\Endpoint\Nodes\RequestBody\NodeTypeChange;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeUriPathSegmentGenerate;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeVariantCreate;
 use Neos\Api\Endpoint\Nodes\Response\NodeCreatedResponse;
+use Neos\Api\Endpoint\Nodes\Response\NodeListingResponse;
+use Neos\Api\Endpoint\Nodes\Response\NodeVariantListingResponse;
 use Neos\Api\Endpoint\Workspaces;
-use Neos\Api\Infrastructure\ContentRepository\FlatDescendantNodesFactory;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\IncludePaths;
@@ -43,7 +45,6 @@ use Neos\Api\Shared\Response\NotFoundResponse;
 use Neos\Api\Shared\Response\ServerErrorResponse;
 use Neos\Api\Shared\Response\UnprocessableContentResponse;
 use Neos\Api\Shared\Schema\ListingLinks;
-use Neos\Api\Shared\Schema\ListingMeta;
 use Neos\ContentRepository\Core\DimensionSpace\OriginDimensionSpacePoint;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Command\CreateNodeAggregateWithNode;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Dto\NodeAggregateIdsByNodePaths;
@@ -59,6 +60,7 @@ use Neos\ContentRepository\Core\Feature\SubtreeTagging\Exception\SubtreeIsAlread
 use Neos\ContentRepository\Core\Feature\SubtreeTagging\Exception\SubtreeIsNotTagged;
 use Neos\ContentRepository\Core\NodeType;
 use Neos\ContentRepository\Core\Projection\ContentGraph;
+use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\PropertyValue\PropertyValueCriteriaParser;
 use Neos\ContentRepository\Core\Projection\ContentGraph\VisibilityConstraints;
 use Neos\ContentRepository\Core\SharedModel;
 use Neos\ContentRepository\Core\SharedModel\Exception\DimensionSpacePointIsNotYetOccupied;
@@ -173,7 +175,7 @@ final readonly class Nodes
         ?NodeTypeCriteria $hasChildrenOfNodeType = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
-    ): Schema\PaginatedNodeListing|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
+    ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::none();
         // all the nodes asked for by their ids on one page, unless a limit says otherwise
         $limit ??= $filterByNodeAggregateId !== null ? Limit::fromInteger(count($filterByNodeAggregateId->toNodeAggregateIds())) : Limit::default();
@@ -182,13 +184,32 @@ final readonly class Nodes
         if ($unsupported !== []) {
             return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', self::INCLUDE_PATHS)));
         }
-        $query = NodeQuery::create($filterByHierarchy, $filterByReference, $filterByNodeType, $filterByNodeAggregateId, $filterByProperty, $search, $sort, $offset, $limit);
-        if ($query instanceof BadRequestResponse) {
-            return $query;
+        if ($filterByHierarchy !== null && $filterByReference !== null) {
+            return BadRequestResponse::because('filterByHierarchy and filterByReference can\'t be combined');
         }
-        $hasChildrenOf = self::hasChildrenOf($hasChildrenOfNodeType);
-        if ($hasChildrenOf instanceof BadRequestResponse) {
-            return $hasChildrenOf;
+        $combinedWithIds = array_keys(array_filter(['filterByHierarchy' => $filterByHierarchy, 'filterByReference' => $filterByReference, 'filterByProperty' => $filterByProperty, 'search' => $search, 'sort' => $sort]));
+        if ($filterByNodeAggregateId !== null && $combinedWithIds !== []) {
+            return BadRequestResponse::because(sprintf('filterByNodeAggregateId can\'t be combined with %s', implode(', ', $combinedWithIds)));
+        }
+        $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
+        if ($unsupportedSortFields !== []) {
+            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
+        }
+        try {
+            $propertyValue = $filterByProperty !== null ? PropertyValueCriteriaParser::parse($filterByProperty->value) : null;
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
+            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
+        }
+        try {
+            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
@@ -233,6 +254,15 @@ final readonly class Nodes
             $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
         }
         $nodeTypeManager = $contentRepository->getNodeTypeManager();
+        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
+        }
+        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $nodeTypeManager) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
+        }
+        $query = NodeQuery::create($filterByHierarchy, $filterByReference, $nodeTypes, $filterByNodeAggregateId, $propertyValue, $search, $sort, $offset, $limit);
         if ($query->selectsByNodeAggregateId()) {
             $found = $query->findByNodeAggregateIds($subgraph, $nodeTypeManager);
         } else {
@@ -259,21 +289,10 @@ final readonly class Nodes
                     return NotFoundResponse::because(sprintf('There is no site node of the site %s in the workspace %s and the dimension space point %s', $site->getNodeName()->value, $workspace->value, $point->toJson()));
                 }
             }
-            $found = $query->find($entryPoint, $subgraph, $nodeTypeManager, $this->contentRepositoryRegistry->buildService($subgraph->getContentRepositoryId(), new FlatDescendantNodesFactory($this->dbal)));
-        }
-        if ($found instanceof BadRequestResponse) {
-            return $found;
-        }
-        $unknownNodeTypes = $this->unknownNodeTypes($hasChildrenOf, $subgraph->getContentRepositoryId());
-        if ($unknownNodeTypes !== null) {
-            return $unknownNodeTypes;
+            $found = $query->find($entryPoint, $subgraph, $this->contentRepositoryRegistry->buildService($contentRepository->id, new FlatDescendantNodesFactory($this->dbal)));
         }
         [$nodes, $total] = $found;
-        return new Schema\PaginatedNodeListing(
-            Schema\NodeList::from($nodes, $include, $hasChildrenOf),
-            new ListingMeta($total),
-            ListingLinks::for($request, $offset, $limit, $total),
-        );
+        return NodeListingResponse::from($nodes, $total, ListingLinks::for($request, $offset, $limit, $total), $include, $hasChildrenOf);
     }
 
     #[Operation(
@@ -450,9 +469,10 @@ final readonly class Nodes
         if ($unsupported !== []) {
             return BadRequestResponse::because(sprintf('Can\'t include %s, only: %s', implode(', ', $unsupported), implode(', ', self::INCLUDE_PATHS)));
         }
-        $hasChildrenOf = self::hasChildrenOf($hasChildrenOfNodeType);
-        if ($hasChildrenOf instanceof BadRequestResponse) {
-            return $hasChildrenOf;
+        try {
+            $hasChildrenOf = $hasChildrenOfNodeType?->toNodeTypeCriteria();
+        } catch (\InvalidArgumentException $exception) {
+            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
         }
         // the parameters' syntax first, a 400 before anything is looked up
         try {
@@ -500,7 +520,11 @@ final readonly class Nodes
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
         }
-        return $this->unknownNodeTypes($hasChildrenOf, $node->contentRepositoryId) ?? Schema\Node::from($node, $include, $hasChildrenOf);
+        $unknownNodeTypes = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $contentRepository->getNodeTypeManager()) : [];
+        if ($unknownNodeTypes !== []) {
+            return BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknownNodeTypes)));
+        }
+        return Schema\Node::from($node, $include, $hasChildrenOf);
     }
 
     #[Operation(
@@ -776,7 +800,7 @@ final readonly class Nodes
             return UnprocessableContentResponse::because(sprintf('The language of the dimension space point %s is no locale to transliterate in', $node->originDimensionSpacePoint->toJson()));
         }
         return $uriPathSegment !== ''
-            ? new Schema\UriPathSegment($uriPathSegment)
+            ? Schema\UriPathSegment::fromString($uriPathSegment)
             : UnprocessableContentResponse::because(sprintf('There is nothing to generate the uriPathSegment of the node %s from', $node->aggregateId->value));
     }
 
@@ -1375,7 +1399,7 @@ final readonly class Nodes
         ?Workspaces\Schema\WorkspaceName $workspaceName = null,
         #[Parameter(in: 'query', description: 'What to include beyond each variant\'s own fields, comma-separated: references, children, children.references')]
         ?IncludePaths $include = null,
-    ): Schema\NodeVariantListing|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
+    ): NodeVariantListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $include ??= IncludePaths::none();
         $unsupported = $include->unsupported(self::VARIANT_INCLUDE_PATHS);
         if ($unsupported !== []) {
@@ -1414,10 +1438,7 @@ final readonly class Nodes
         if ($variants === []) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s', $nodeAggregateId->value, $workspace->value));
         }
-        return new Schema\NodeVariantListing(
-            Schema\NodeList::from($variants, $include),
-            new Schema\NodeVariantListingMeta(count($variants), Schema\DimensionSpacePointList::from($covered)),
-        );
+        return NodeVariantListingResponse::from($variants, $covered, $include);
     }
 
     #[Operation(
@@ -1616,27 +1637,5 @@ final readonly class Nodes
         return $copy !== null
             ? NodeCreatedResponse::copy(Schema\Node::from($copy))
             : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $copyId->value, $workspace->value, $targetPoint->toJson()));
-    }
-
-    /**
-     * The node types of hasChildrenOfNodeType, a 400 for a syntax error before anything is looked up, see
-     * unknownNodeTypes() for the node types themselves
-     */
-    private static function hasChildrenOf(?NodeTypeCriteria $hasChildrenOfNodeType): ContentGraph\Filter\NodeType\NodeTypeCriteria|BadRequestResponse|null
-    {
-        try {
-            return $hasChildrenOfNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('hasChildrenOfNodeType is invalid: %s', $exception->getMessage()));
-        }
-    }
-
-    /**
-     * The 400 if hasChildrenOfNodeType names node types the content repository doesn't have, as filterByNodeType
-     */
-    private function unknownNodeTypes(?ContentGraph\Filter\NodeType\NodeTypeCriteria $hasChildrenOf, SharedModel\ContentRepository\ContentRepositoryId $contentRepositoryId): ?BadRequestResponse
-    {
-        $unknown = $hasChildrenOf !== null ? NodeQuery::unknownNodeTypes($hasChildrenOf, $this->contentRepositoryRegistry->get($contentRepositoryId)->getNodeTypeManager()) : [];
-        return $unknown !== [] ? BadRequestResponse::because(sprintf('There is no node type %s (hasChildrenOfNodeType)', implode(', ', $unknown))) : null;
     }
 }

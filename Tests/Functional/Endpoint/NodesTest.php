@@ -16,7 +16,7 @@ use Neos\Api\Endpoint\Nodes\Schema\NodeClassification;
 use Neos\Api\Endpoint\Nodes\Schema\NodeTimestamps;
 use Neos\Api\Endpoint\NodeTypes\Schema\NodeTypeName;
 use Neos\Api\Endpoint\Workspaces\Schema\WorkspaceName;
-use Neos\Api\Infrastructure\ContentRepository\FlatDescendantNodesFactory;
+use Neos\Api\Endpoint\Nodes\Domain\FlatDescendantNodesFactory;
 use Neos\ContentRepository\Core;
 use Neos\ContentRepository\Core\Projection\ContentGraph;
 use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
