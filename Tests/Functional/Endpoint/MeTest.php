@@ -46,7 +46,7 @@ class MeTest extends EndpointTestCase
                 'contentrepositories.read', 'datasources.read',
                 'me.password', 'me.read', 'me.update',
                 'nodes.create', 'nodes.delete', 'nodes.read', 'nodes.update',
-                'nodetypes.read', 'sites.read', 'views.read',
+                'nodetypes.read', 'sites.read',
                 'workspaces.create', 'workspaces.delete', 'workspaces.publish', 'workspaces.read', 'workspaces.roles', 'workspaces.update',
             ],
         ], self::json($response));
@@ -63,7 +63,7 @@ class MeTest extends EndpointTestCase
         $response = $this->get('/api/me', $this->token('plain-machine', 'me.read'));
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         // Neos.Flow:AuthenticatedUser's only
-        self::assertSame(['me.password', 'me.read', 'me.update', 'nodes.read', 'views.read', 'workspaces.read'], self::json($response)['privileges']);
+        self::assertSame(['me.password', 'me.read', 'me.update', 'nodes.read', 'workspaces.read'], self::json($response)['privileges']);
     }
 
     #[Test]

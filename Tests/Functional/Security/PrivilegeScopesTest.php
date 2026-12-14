@@ -34,7 +34,6 @@ class PrivilegeScopesTest extends FunctionalTestCase
             'sites.delete' => 'Delete Neos sites with their content',
             'contentrepositories.read' => 'List and read the content repositories and their dimensions',
             'nodetypes.read' => 'List and read the node types and their configuration',
-            'views.read' => 'Render views of the nodes you can read',
             'nodes.read' => 'Read the nodes you can read',
             'nodes.update' => 'Change the properties of the nodes you can edit',
             'nodes.create' => 'Create nodes where you can edit',
@@ -73,7 +72,7 @@ class PrivilegeScopesTest extends FunctionalTestCase
         self::assertSame('Change the Neos users', $scopeRegistry->describe('users.update'));
 
         $response = $this->browser->request('http://localhost/.well-known/oauth-protected-resource/api');
-        self::assertSame(['me.read', 'me.update', 'me.password', 'users.read', 'users.update', 'users.create', 'users.delete', 'sites.read', 'sites.update', 'sites.create', 'sites.delete', 'contentrepositories.read', 'nodetypes.read', 'views.read', 'nodes.read', 'nodes.update', 'nodes.create', 'nodes.delete', 'workspaces.read', 'workspaces.update', 'workspaces.create', 'workspaces.delete', 'workspaces.publish', 'workspaces.roles', 'datasources.read', 'assets.read', 'assets.update', 'assets.create', 'assets.delete', 'assettags.read', 'assettags.update', 'assettags.create', 'assettags.delete', 'assetcollections.read', 'assetcollections.update', 'assetcollections.create', 'assetcollections.delete', 'caches.read', 'caches.flush'], json_decode((string)$response->getBody(), true, flags: JSON_THROW_ON_ERROR)['scopes_supported']);
+        self::assertSame(['me.read', 'me.update', 'me.password', 'users.read', 'users.update', 'users.create', 'users.delete', 'sites.read', 'sites.update', 'sites.create', 'sites.delete', 'contentrepositories.read', 'nodetypes.read', 'nodes.read', 'nodes.update', 'nodes.create', 'nodes.delete', 'workspaces.read', 'workspaces.update', 'workspaces.create', 'workspaces.delete', 'workspaces.publish', 'workspaces.roles', 'datasources.read', 'assets.read', 'assets.update', 'assets.create', 'assets.delete', 'assettags.read', 'assettags.update', 'assettags.create', 'assettags.delete', 'assetcollections.read', 'assetcollections.update', 'assetcollections.create', 'assetcollections.delete', 'caches.read', 'caches.flush'], json_decode((string)$response->getBody(), true, flags: JSON_THROW_ON_ERROR)['scopes_supported']);
     }
 
     #[Test]

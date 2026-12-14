@@ -12,8 +12,3 @@ Neos:
       # small, so the tests reach it
       maxRead: 40
       diffLookback: 5
-    views:
-      navigation:
-        prototype: 'Neos.Api:View'
-        description: 'A test view'
-      removed: ~

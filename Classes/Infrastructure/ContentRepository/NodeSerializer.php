@@ -20,8 +20,7 @@ use Neos\Neos\Domain\NodeLabel\NodeLabelGeneratorInterface;
 use Neos\Neos\Domain\SubtreeTagging\NeosSubtreeTag;
 
 /**
- * What the API tells about a node beyond its own fields, the same for the nodes endpoint and the views
- * (Neos.Api.Node): its label, state, timestamps, properties and references as JSON-safe values
+ * What the API tells about a node beyond its own fields, the same for every endpoint that returns nodes: its label, state, timestamps, properties and references as JSON-safe values
  */
 #[Flow\Scope('singleton')]
 final readonly class NodeSerializer

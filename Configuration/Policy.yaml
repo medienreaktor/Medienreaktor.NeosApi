@@ -41,9 +41,6 @@ privilegeTargets:
     "Neos.Api:NodeTypes.Read":
       label: "List and read the node types and their configuration"
       matcher: "nodetypes.read"
-    "Neos.Api:Views.Read":
-      label: "Render views of the nodes you can read"
-      matcher: "views.read"
     "Neos.Api:Nodes.Read":
       label: "Read the nodes you can read"
       matcher: "nodes.read"
@@ -128,9 +125,6 @@ roles:
       - privilegeTarget: "Neos.Api:Me.Update"
         permission: GRANT
       - privilegeTarget: "Neos.Api:Me.Password"
-        permission: GRANT
-      # which nodes a view shows is up to the account's node privileges
-      - privilegeTarget: "Neos.Api:Views.Read"
         permission: GRANT
       # which nodes are found is up to the account's node privileges
       - privilegeTarget: "Neos.Api:Nodes.Read"

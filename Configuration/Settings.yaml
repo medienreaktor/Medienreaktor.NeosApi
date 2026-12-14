@@ -1,14 +1,5 @@
 Neos:
   Api:
-    # The views GET /views/{viewName}?nodeAggregateId={nodeAggregateId} renders, only these are exposed. The prototype inherits from
-    # Neos.Api:View and is looked up in the Fusion of the node's site, e.g.
-    #   mainNavigation:
-    #     prototype: 'Vendor.Site:Api.MainNavigation'
-    #     description: 'The main navigation with grouping folders'
-    #     # optional: handle Fusion errors as in the frontend (e.g. a content element shows its error in its place)
-    #     # instead of failing the view with a 500
-    #     renderErrors: false
-    # A view is removed by setting it to ~
     workspaceEvents:
       # How many events one request of listWorkspaceEvents reads at most, and how many sequence numbers a page with
       # include=diff spans at most (they are replayed for the diffs): a page that gets there ends early, links.next
@@ -17,21 +8,6 @@ Neos:
       # How many events before a page include=diff replays at most to find the values before: earlier ones are taken
       # from the base workspace (EventDiff.complete is false where it doesn't have them)
       diffLookback: 1000
-    views:
-      documentNodesTree:
-        prototype: "Neos.Api:View.DocumentNodesTree"
-        description: "The document node of the node with its child document nodes, as items of a tree that loads level by level"
-      contentNodesTree:
-        prototype: "Neos.Api:View.ContentNodesTree"
-        description: "The node with its child content nodes and content collections, as items of a tree that loads level by level"
-      document:
-        prototype: "Neos.Api:View.Document"
-        description: "The document node of the node with its properties, references and its whole content: all child content nodes and content collections with theirs, nested"
-      fusionPathHtml:
-        prototype: "Neos.Api:View.FusionPathHtml"
-        description: "The HTML of the content element as the page renders it, rendered at its Fusion path arguments[fusionPath] (its data-__neos-fusion-path attribute with renderingMode=inPlace), e.g. to replace it in a preview after a change. Only in a rendering mode other than frontend, for paths below root or the mode's fusionRenderingPath"
-        # an element that fails to render shows its error in its place, as in the Neos backend
-        renderErrors: true
 
   OpenApi:
     FlowAdapter:
@@ -49,7 +25,6 @@ Neos:
             'Neos\Api\Endpoint\Nodes\Nodes': true
             'Neos\Api\Endpoint\NodeTypes\NodeTypes': true
             'Neos\Api\Endpoint\Workspaces\Workspaces': true
-            'Neos\Api\Endpoint\Views\Views': true
             'Neos\Api\Endpoint\DataSources\DataSources': true
             'Neos\Api\Endpoint\Assets\Assets': true
             'Neos\Api\Endpoint\AssetTags\AssetTags': true
@@ -59,16 +34,6 @@ Neos:
           specPath: "openapi.json"
           # the docs are served by Neos.Api.Docs, which lets users log in
           authContextProvider: 'Neos\Api\Security\ApiAuthContextProvider'
-
-  Neos:
-    fusion:
-      autoInclude:
-        # Neos.Api:View and the views above
-        "Neos.Api": true
-
-  Fusion:
-    defaultContext:
-      "Neos.Api.Node": 'Neos\Api\Infrastructure\Eel\NodeHelper'
 
   OAuth:
     # the scopes are the ApiPrivilege targets of Policy.yaml
@@ -104,10 +69,6 @@ Neos:
         label: 'Workspaces'
         icon: 'resource://Neos.Api/Public/Icons/Scopes/layer-group.svg'
         position: 70
-      "views":
-        label: 'Rendering'
-        icon: 'resource://Neos.Api/Public/Icons/Scopes/eye.svg'
-        position: 80
       "datasources":
         label: 'Data sources'
         icon: 'resource://Neos.Api/Public/Icons/Scopes/plug.svg'

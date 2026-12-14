@@ -21,7 +21,7 @@ use Neos\Flow\Annotations as Flow;
 /**
  * The subgraph a request reads nodes from: its contentRepositoryId, workspaceName and dimensionSpacePoint, the
  * workspace live and the point DimensionSpacePointFinder::findDefault() by default, as 400s and 404s where they fail.
- * Used by Nodes, Views and DataSources, so their errors are the same
+ * Used by Nodes and DataSources, so their errors are the same
  */
 #[Flow\Scope('singleton')]
 final readonly class SubgraphResolver
