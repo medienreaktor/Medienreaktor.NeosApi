@@ -32,6 +32,9 @@ final readonly class ApiCaller
     ) {
     }
 
+    /**
+     * @internal Neos.Api's auth context provider builds the caller; an operation receives it as its #[AuthContext]
+     */
     public static function fromGrant(AuthenticatedGrant $grant, ?User $user): self
     {
         return new self($grant->account, $user, $grant->clientIdentifier, $grant->scopes, $grant->accessTokenIdentifier);

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The PHP interface of 2.0.7 works again**, after 2.0.8 broke it in a patch release.
+  `WorkspaceResolver::userOf()` is back, and `WorkspaceResolver::resolve()` and
+  `permissionsOf()` accept the `Account` again as well as the `ApiCaller`. Packages written
+  against 2.0.7, such as Neos Studio up to 2.12, failed on 2.0.8 with "Call to undefined
+  method WorkspaceResolver::userOf()".
+
+### Deprecated
+
+- `WorkspaceResolver::userOf()` and passing an `Account` to `WorkspaceResolver::resolve()` or
+  `permissionsOf()`; pass the `ApiCaller`, which carries the account's Neos user
+  (`ApiCaller::$user`). Both go away in 3.0.
+- `ApiCaller::fromGrant()` is internal: Neos.Api builds the caller, an operation receives
+  it as its `#[AuthContext]` argument.
+
 ## [2.0.8] - 2026-12-10
 
 ### Fixed
@@ -24,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Composer package leaves out the tests, the configuration only they read, the
   CI and the tool configuration.
+- The caller's Neos user is resolved once per request and carried by the `ApiCaller`
+  (`ApiCaller::$user`, `ApiCaller::isUser()`); `Me` builds its response from it. Not
+  announced at the time, and it broke the PHP interface: `WorkspaceResolver::userOf()` was
+  removed, `WorkspaceResolver::resolve()` and `permissionsOf()` took only the `ApiCaller`,
+  and `ApiCaller::fromGrant()` requires the user. Restored in 2.0.9.
+- Changing one's own password checks the current password only against the active
+  accounts of username/password providers.
 
 ## [2.0.7] - 2026-11-26
 
