@@ -21,6 +21,7 @@ use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Infrastructure\ContentRepository\NodeSerializer;
 use Neos\Api\Infrastructure\Http\MultipartForm;
 use Neos\Api\Infrastructure\Media\AssetSourceFinder;
+use Neos\Api\Infrastructure\Media\NeosAssetSearch;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\Limit;
@@ -78,6 +79,7 @@ final readonly class Assets
         private PersistenceManagerInterface $persistenceManager,
         private ResourceManager $resourceManager,
         private AssetModelMappingStrategyInterface $assetModelMappingStrategy,
+        private NeosAssetSearch $neosAssetSearch,
     ) {
     }
 
@@ -103,7 +105,7 @@ final readonly class Assets
         path: '/assets/{assetSourceId}',
         method: 'GET',
         summary: 'List the assets of an asset source',
-        description: 'A page of the assets of the asset source (see listAssetSources), an unknown one is a 404. filterByAssetType narrows down to a type, filterByCollection to a collection. Then either search (in title, caption and filename), filterByTag or filterByUntagged: the asset sources can do only one of them at a time, several are a 400. The tag and collection filters need a source that supports them (see listAssetSources), unknown tags and collections are 400s. sort is by name or lastModified, -lastModified if not given, for a source that supports sorting; sort on any other is a 400. Image variants aren\'t listed, they belong to their image (see listAssetVariants). offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others.',
+        description: 'A page of the assets of the asset source (see listAssetSources), an unknown one is a 404. filterByAssetType narrows down to a type, filterByCollection to a collection. Then either search, filterByTag or filterByUntagged. In the neos source search matches, case-insensitive, the title, caption and filename, the labels of the asset\'s tags and the titles of its collections, as far as the setting Neos.Api.assets.searchFields switches them on (all by default), other sources search as they do: the asset sources can do only one of them at a time, several are a 400. The tag and collection filters need a source that supports them (see listAssetSources), unknown tags and collections are 400s. sort is by name or lastModified, -lastModified if not given, for a source that supports sorting; sort on any other is a 400. Image variants aren\'t listed, they belong to their image (see listAssetVariants). offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others.',
         operationId: 'listAssets',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::ASSETS_READ],
@@ -120,7 +122,7 @@ final readonly class Assets
         AssetTags\Schema\AssetTagId|null $filterByTag = null,
         #[Parameter(in: 'query', description: 'Only the assets without tags, if true')]
         bool $filterByUntagged = false,
-        #[Parameter(in: 'query', description: 'Only the assets that match the term')]
+        #[Parameter(in: 'query', description: 'Only the assets that match the term: in the neos source in title, caption, filename, tag labels or collection titles, as Neos.Api.assets.searchFields configures')]
         string|null $search = null,
         #[Parameter(in: 'query', description: 'The fields to sort by: name, lastModified, each ascending unless prefixed with -. -lastModified if omitted')]
         Sort|null $sort = null,
@@ -139,7 +141,7 @@ final readonly class Assets
         if ($query instanceof BadRequest) {
             return $query;
         }
-        $result = $query->find($assetSourceId->value, $this->assetSourceFinder->repository($assetSource), $this->assetTagResolver, $this->assetCollectionResolver);
+        $result = $query->find($assetSource, $this->assetSourceFinder->repository($assetSource), $this->assetTagResolver, $this->assetCollectionResolver, $this->neosAssetSearch);
         if ($result instanceof BadRequest) {
             return $result;
         }

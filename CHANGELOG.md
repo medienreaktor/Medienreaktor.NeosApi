@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`search` in `listAssets` also finds assets by their tags and collections** in the `neos` asset
+  source: besides the title, caption and filename, it matches the labels of the asset's tags and
+  the titles of the collections it's in, all case-insensitive. An asset that matches in several
+  ways is listed and counted once. The setting `Neos.Api.assets.searchFields` switches each of
+  the five fields on or off (all on by default), e.g. `tags: false` for the search as before.
+  A setting that switches all of them off or names an unknown field is a configuration error.
+  Other asset sources search as they do.
+
 ## [2.0.9] - 2026-12-16
 
 ### Fixed

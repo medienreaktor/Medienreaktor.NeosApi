@@ -7,11 +7,17 @@ namespace Neos\Api\Tests\Functional\Endpoint;
 use Doctrine\ORM\EntityManagerInterface;
 use GuzzleHttp\Psr7\UploadedFile;
 use GuzzleHttp\Psr7\Utils;
+use Neos\Api\Infrastructure\Media\NeosAssetSearch;
 use Neos\Api\Tests\Functional\Fixtures\FakeAssetSource;
+use Neos\Flow\Configuration\Exception\InvalidConfigurationException;
+use Neos\Flow\Reflection\ReflectionService;
 use Neos\Media\Domain\Model\AssetCollection;
+use Neos\Media\Domain\Model\AssetSource\AssetProxy\AssetProxyInterface;
+use Neos\Media\Domain\Model\AssetSource\Neos\NeosAssetSource;
 use Neos\Media\Domain\Model\Tag;
 use Neos\Media\Domain\Repository\AssetCollectionRepository;
 use Neos\Media\Domain\Repository\TagRepository;
+use Neos\Media\Domain\Service\AssetSourceService;
 use Neos\Neos\Domain\Service\UserService;
 use Neos\Utility\ObjectAccess;
 use PHPUnit\Framework\Attributes\Test;
@@ -122,6 +128,74 @@ class AssetsTest extends MediaTestCase
         self::assertSame([$this->flyerId, $this->logoId], $ids('filterByUntagged=true'));
         self::assertSame([$this->reportId], $ids('search=figures'));
         self::assertSame([$this->flyerId], $ids('search=flyer&filterByAssetType=document'));
+    }
+
+    #[Test]
+    public function searchesTheTagsAndCollectionsOfTheAssets(): void
+    {
+        $token = $this->token('editor-machine', 'assets.read');
+        $listing = fn (string $query) => self::json($this->get('/api/assets/neos?' . $query, $token));
+        $ids = fn (string $query) => array_column($listing($query)['data'], 'id');
+
+        // the tag "Finance", the collection "Press", whatever the case
+        self::assertSame([$this->reportId], $ids('search=finance'));
+        self::assertSame([$this->reportId], $ids('search=PRESS'));
+        // with the filters
+        self::assertSame([], $ids('search=finance&filterByAssetType=image'));
+        self::assertSame([$this->reportId], $ids('search=press&filterByCollection=' . $this->pressId));
+        // "fi" is in the caption ("figures") and in the tag ("Finance"): listed and counted once
+        $both = $listing('search=fi');
+        self::assertSame([$this->reportId], array_column($both['data'], 'id'));
+        self::assertSame(['total' => 1], $both['meta']);
+    }
+
+    #[Test]
+    public function searchesOnlyTheConfiguredFields(): void
+    {
+        $all = array_fill_keys(NeosAssetSearch::FIELDS, true);
+
+        self::assertSame([$this->reportId], $this->searchWith($all, 'finance'));
+        self::assertSame([], $this->searchWith(['tags' => false] + $all, 'finance'));
+        self::assertSame([], $this->searchWith(['collections' => false] + $all, 'press'));
+        self::assertSame([$this->reportId], $this->searchWith(['title' => false, 'caption' => false, 'filename' => false] + $all, 'press'));
+        // only the tags, and none matches
+        self::assertSame([], $this->searchWith(['tags' => true], 'flyer'));
+    }
+
+    #[Test]
+    public function rejectsSearchFieldsThatFindNothingOrAreUnknown(): void
+    {
+        foreach ([['tags' => false], ['title' => true, 'copyrightNotice' => true]] as $searchFields) {
+            try {
+                $this->searchWith($searchFields, 'finance');
+                self::fail('No exception for ' . json_encode($searchFields));
+            } catch (InvalidConfigurationException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    /**
+     * The IDs of the assets the search with these settings finds in the neos source
+     *
+     * @param array<string, bool> $searchFields
+     * @return list<string>
+     */
+    private function searchWith(array $searchFields, string $term): array
+    {
+        $neos = $this->objectManager->get(AssetSourceService::class)->getAssetSources()['neos'] ?? null;
+        self::assertInstanceOf(NeosAssetSource::class, $neos);
+        $search = new NeosAssetSearch(
+            $this->objectManager,
+            $this->objectManager->get(ReflectionService::class),
+            $this->objectManager->get(TagRepository::class),
+            $this->objectManager->get(AssetCollectionRepository::class),
+            $searchFields,
+        );
+        return array_values(array_map(
+            static fn (AssetProxyInterface $assetProxy) => (string)$assetProxy->getLocalAssetIdentifier(),
+            $search->find($neos, $term, null, null, [])->toArray(),
+        ));
     }
 
     #[Test]

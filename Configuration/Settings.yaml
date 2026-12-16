@@ -1,5 +1,15 @@
 Neos:
   Api:
+    assets:
+      # What search in listAssets matches in the neos asset source, case-insensitive: the asset's title, caption and
+      # filename, the labels of its tags and the titles of the collections it's in. A field is left out by setting it to
+      # false; at least one must stay on. Other asset sources search as they do
+      searchFields:
+        title: true
+        caption: true
+        filename: true
+        tags: true
+        collections: true
     # The views GET /views/{viewName}?nodeAggregateId={nodeAggregateId} renders, only these are exposed. The prototype inherits from
     # Neos.Api:View and is looked up in the Fusion of the node's site, e.g.
     #   mainNavigation:
