@@ -198,7 +198,8 @@ final readonly class FlatDescendantNodes implements ContentRepositoryServiceInte
             $criteria instanceof PropertyValueEquals && is_string($criteria->value) => [$criteria->propertyName, $criteria->value],
             default => [null, null],
         };
-        if (!$propertyName instanceof PropertyName || $pattern === null) {
+        // the pattern is null exactly when the property name is
+        if (!$propertyName instanceof PropertyName) {
             return null;
         }
         $parameterName = 'prefilter' . bin2hex(random_bytes(6));

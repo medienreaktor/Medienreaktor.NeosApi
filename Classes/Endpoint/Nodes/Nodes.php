@@ -791,14 +791,12 @@ final readonly class Nodes
             if ($parent instanceof NotFound) {
                 return $parent;
             }
-        } elseif ($sibling !== null) {
+        } else {
+            // without a parent, the body names a sibling (checked above)
             $parent = $subgraph->findParentNode($sibling->aggregateId);
             if ($parent === null) {
                 return UnprocessableContent::because(sprintf('The node %s is a root node, nodes can\'t be moved before it', $sibling->aggregateId->value));
             }
-        } else {
-            // ruled out above, the body names a parent or a sibling
-            return BadRequest::because('Give parentNodeAggregateId or succeedingSiblingNodeAggregateId, or both');
         }
         try {
             $failed = $this->send($node, sprintf('move the node %s', $node->aggregateId->value), $this->nodeMoveCommand->create($node, $parent, $sibling));
