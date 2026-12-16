@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-16
+
 ### Added
 
 - **`search` in `listAssets` also finds assets by their tags and collections** in the `neos` asset
@@ -427,7 +429,8 @@ Same code as [1.0].
   users, the user's own profile and password, and data sources. Every endpoint has a
   privilege of its own. Licensed under GPL-3.0.
 
-[Unreleased]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.9...HEAD
+[Unreleased]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.1.0...HEAD
+[2.1.0]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.9...2.1.0
 [2.0.9]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.8...2.0.9
 [2.0.8]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.7...2.0.8
 [2.0.7]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.6...2.0.7
