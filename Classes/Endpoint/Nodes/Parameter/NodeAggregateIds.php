@@ -10,7 +10,7 @@ use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
 
 /**
- * The node aggregate ids of filterByNodeAggregateId (listNodes, listWorkspaceEvents), comma-separated, at most MAX
+ * The node aggregate ids of listNodes' nodeAggregateIds and listWorkspaceEvents' filterByNodeAggregateId, comma-separated, at most MAX
  */
 final readonly class NodeAggregateIds implements ProvidesSchema
 {

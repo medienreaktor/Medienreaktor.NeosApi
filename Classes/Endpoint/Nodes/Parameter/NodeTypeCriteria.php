@@ -25,11 +25,9 @@ final readonly class NodeTypeCriteria implements ProvidesSchema
         return new self($value);
     }
 
-    /**
-     * @throws \InvalidArgumentException if the syntax is invalid, e.g. an empty node type name in "!" or "Neos.Neos:Document,"
-     */
     public function toNodeTypeCriteria(): NodeType\NodeTypeCriteria
     {
+        // can't throw: the pattern rules out empty node type names
         return NodeType\NodeTypeCriteria::fromFilterString($this->value);
     }
 
@@ -39,7 +37,8 @@ final readonly class NodeTypeCriteria implements ProvidesSchema
         return $schema ??= StringSchema::create(
             description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it',
             examples: ['Neos.Neos:Document,!Neos.Neos:Shortcut'],
-            minLength: 1,
+            // node type names, each optionally prefixed with !, none empty (as in "!" or "Neos.Neos:Document,")
+            pattern: '^\\s*!?[^\\s,!]+\\s*(,\\s*!?[^\\s,!]+\\s*)*$',
         );
     }
 }

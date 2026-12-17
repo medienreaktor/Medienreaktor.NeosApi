@@ -38,7 +38,7 @@ final readonly class ChangeQuery
 
     /**
      * @param NodeType\NodeTypeCriteria|null $nodeTypes filterByNodeType's, of node types the content repository has
-     *                                                (NodeQuery::unknownNodeTypes())
+     *                                                (checked by the endpoint)
      */
     public static function create(?NodeAggregateId $filterByDocument, ?NodeAggregateId $filterBySite, ?ChangeTypes $filterByChangeType, ?NodeType\NodeTypeCriteria $nodeTypes, Offset $offset, Limit $limit): self
     {

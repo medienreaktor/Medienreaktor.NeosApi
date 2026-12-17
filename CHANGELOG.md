@@ -45,8 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ancestors` any more, and no `hasChildren` (`include=hasChildren`, `children.hasChildren` and
   `hasChildrenOfNodeType` are gone): `listNodeChildren` with `limit=1` tells whether there are any.
   `updateNodeReferences` returns the plain node. `listNodeVariants` takes no `include`.
-- **Breaking: `listNodes` without `filterByNodeAggregateId` lists the whole workspace**, below
+- **Breaking: `listNodes` without `nodeAggregateIds` lists the whole workspace**, below
   the root node `Neos.Neos:Sites`, no longer below the default site's node.
+- **Breaking: `listNodes` takes `nodeAggregateIds` instead of `filterByNodeAggregateId`.** It reads
+  these nodes, it doesn't filter the listing: all of them on one page, in no particular order (no longer in
+  the order of the ids), without `links`; the filters, `search`, `sort`, `offset` and `limit` don't apply
+  (no 400 for combining them any more). `listWorkspaceEvents` keeps `filterByNodeAggregateId`, a filter of
+  the events.
 - **Breaking: `include` is gone from `listWorkspaceChanges` and `listWorkspaceEvents`.** What a
   change does is `GET …/workspaces/{workspaceName}/changes/{nodeAggregateId}/diff` with the
   change's `originDimensionSpacePoint` (omitted for a change to the whole aggregate,

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Nodes\Parameter;
 
+use Neos\ContentRepository\Core\Projection\ContentGraph\Filter;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
@@ -22,6 +23,14 @@ final readonly class SearchTerm implements ProvidesSchema
     {
         self::schema()->validate($value)->throwIfInvalid();
         return new self($value);
+    }
+
+    /**
+     * The full-text search in the content repository's terms
+     */
+    public function toSearchTerm(): Filter\SearchTerm\SearchTerm
+    {
+        return Filter\SearchTerm\SearchTerm::fulltext($this->value);
     }
 
     public static function schema(): Schema

@@ -6,7 +6,6 @@ namespace Neos\Api\Endpoint\Workspaces;
 
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\Nodes;
-use Neos\Api\Endpoint\Nodes\Domain\NodeQuery;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeTypeCriteria;
 use Neos\Api\Endpoint\Workspaces\Domain\ChangeDiffer;
@@ -1031,12 +1030,7 @@ final readonly class Workspaces
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
     ): Response\ChangeListingResponse|BadRequestResponse|NotFoundResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
-        try {
-            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
-        }
+        $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
         } catch (ContentRepositoryNotFoundException) {
@@ -1044,7 +1038,11 @@ final readonly class Workspaces
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $contentRepository->getNodeTypeManager()) : [];
+        $nodeTypeManager = $contentRepository->getNodeTypeManager();
+        $unknownNodeTypes = $nodeTypes !== null ? array_values(array_filter(
+            [...$nodeTypes->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypes->explicitlyDisallowedNodeTypeNames->toStringArray()],
+            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
+        )) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s (filterByNodeType)', implode(', ', $unknownNodeTypes)));
         }

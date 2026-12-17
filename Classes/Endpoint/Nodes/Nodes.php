@@ -8,13 +8,13 @@ use Behat\Transliterator\Transliterator;
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
 use Neos\Api\Endpoint\Nodes\Domain\NodeMoveCommand;
-use Neos\Api\Endpoint\Nodes\Domain\NodeQuery;
 use Neos\Api\Endpoint\Nodes\Domain\NodeRestoration;
 use Neos\Api\Endpoint\Nodes\Domain\NodeVariation;
 use Neos\Api\Endpoint\Nodes\Domain\PropertyValues;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
+use Neos\Api\Endpoint\Nodes\Parameter\NodePropertyCriteria;
+use Neos\Api\Endpoint\Nodes\Parameter\NodeSort;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeTypeCriteria;
-use Neos\Api\Endpoint\Nodes\Parameter\PropertyCriteria;
 use Neos\Api\Endpoint\Nodes\Parameter\ReferenceName;
 use Neos\Api\Endpoint\Nodes\Parameter\SearchTerm;
 use Neos\Api\Endpoint\Nodes\RequestBody\NodeCopy;
@@ -34,7 +34,6 @@ use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
 use Neos\Api\Shared\Parameter\Limit;
 use Neos\Api\Shared\Parameter\Offset;
-use Neos\Api\Shared\Parameter\Sort;
 use Neos\Api\Shared\Response\BadRequestResponse;
 use Neos\Api\Shared\Response\ConflictResponse;
 use Neos\Api\Shared\Response\ForbiddenResponse;
@@ -58,7 +57,7 @@ use Neos\ContentRepository\Core\Feature\SubtreeTagging\Exception\SubtreeIsAlread
 use Neos\ContentRepository\Core\Feature\SubtreeTagging\Exception\SubtreeIsNotTagged;
 use Neos\ContentRepository\Core\NodeType;
 use Neos\ContentRepository\Core\Projection\ContentGraph;
-use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\PropertyValue\PropertyValueCriteriaParser;
+use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\Pagination\Pagination;
 use Neos\ContentRepository\Core\Projection\ContentGraph\VisibilityConstraints;
 use Neos\ContentRepository\Core\SharedModel;
 use Neos\ContentRepository\Core\SharedModel\Exception\DimensionSpacePointIsNotYetOccupied;
@@ -122,7 +121,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes',
         method: 'GET',
         summary: 'List nodes',
-        description: 'A page of the nodes in the workspace and dimension space point: all of them, below the root node Neos.Neos:Sites (the sites\' nodes included), by level, then position unless sorted. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. includeRemoved works as in getNode, for each node. Hidden nodes are visible as in getNode. With filterByNodeAggregateId the nodes with these ids instead, in their order, all on one page unless limit is given, e.g. to read the labels of several nodes in one request: ids of nodes the workspace and dimension space point don\'t have, or the account may not read, are left out (no 404), filterByNodeType applies, filterByProperty, search and sort can\'t be combined with it. The nodes below a node, its references and back references are listed by their own operations (listNodeChildren, listNodeDescendants, listNodeReferences, listNodeBackReferences).',
+        description: 'A page of the nodes in the workspace and dimension space point: all of them, below the root node Neos.Neos:Sites (the sites\' nodes included), by level, then position unless sorted. filterByNodeType, filterByProperty and search narrow them down, sort takes properties.<name> and timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified. offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. includeRemoved works as in getNode, for each node. Hidden nodes are visible as in getNode. With nodeAggregateIds the nodes with these ids instead, all of them in no particular order, e.g. to read the labels of several nodes in one request: ids of nodes the workspace and dimension space point don\'t have, or the account may not read, are left out (no 404). The filters, search, sort, offset and limit don\'t apply to them, links is null. The nodes below a node, its references and back references are listed by their own operations (listNodeChildren, listNodeDescendants, listNodeReferences, listNodeBackReferences).',
         operationId: 'listNodes',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -134,93 +133,69 @@ final readonly class Nodes
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
-        #[Parameter(in: 'query', description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        #[Parameter(in: 'query', description: 'The nodes with these aggregate ids instead, comma-separated, at most 100, all of them in no particular order, the ones not found or not readable left out. The filters, search, sort, offset and limit don\'t apply')]
+        ?NodeAggregateIds $nodeAggregateIds = null,
+        #[Parameter(in: 'query', description: 'Only nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
-        ?PropertyCriteria $filterByProperty = null,
-        #[Parameter(in: 'query', description: 'The nodes with these aggregate ids, comma-separated, at most 100, in their order (all on one page unless limit is given), the ones not found or not readable left out. Not with filterByProperty, search or sort')]
-        ?NodeAggregateIds $filterByNodeAggregateId = null,
+        ?NodePropertyCriteria $filterByProperty = null,
         #[Parameter(in: 'query', description: 'Only nodes with a property containing this text')]
         ?SearchTerm $search = null,
         #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
-        ?Sort $sort = null,
+        ?NodeSort $sort = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
         ?Offset $offset = null,
-        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted (with filterByNodeAggregateId as many as it has), 100 at most')]
+        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::fromInteger(0);
-        // all the nodes asked for by their ids on one page, unless a limit says otherwise
-        $limit ??= $filterByNodeAggregateId !== null ? Limit::fromInteger(count($filterByNodeAggregateId->toNodeAggregateIds())) : Limit::fromInteger(25);
-        $combinedWithIds = array_keys(array_filter(['filterByProperty' => $filterByProperty, 'search' => $search, 'sort' => $sort]));
-        if ($filterByNodeAggregateId !== null && $combinedWithIds !== []) {
-            return BadRequestResponse::because(sprintf('filterByNodeAggregateId can\'t be combined with %s', implode(', ', $combinedWithIds)));
-        }
-        $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
-        if ($unsupportedSortFields !== []) {
-            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
-        }
-        try {
-            $propertyValue = $filterByProperty !== null ? PropertyValueCriteriaParser::parse($filterByProperty->value) : null;
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
-        }
-        try {
-            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
-            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
-        }
-        // the parameters' syntax first, a 400 before anything is looked up
+        $limit ??= Limit::fromInteger(25);
+
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $contentGraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName());
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
+        $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
-            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
-            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+            $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
-        $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
-        if ($filterByNodeAggregateId !== null) {
-            [$nodes, $total] = $query->findByNodeAggregateIds($filterByNodeAggregateId, $subgraph, $nodeTypeManager);
-            return NodeListingResponse::from($nodes, $total, ListingLinks::for($request, $offset, $limit, $total));
+        $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
+
+        if ($nodeAggregateIds !== null) {
+            $nodes = $subgraph->findNodesByIds(SharedModel\Node\NodeAggregateIds::fromArray($nodeAggregateIds->toNodeAggregateIds()));
+            return NodeListingResponse::from($nodes, $nodes->count(), null);
         }
-        // the whole workspace: all nodes below the root of the sites
+
         $sitesNode = $subgraph->findRootNodeByType(NodeTypeNameFactory::forSites());
         if ($sitesNode === null) {
-            return NotFoundResponse::because(sprintf('There is no root node %s in the workspace %s', NodeTypeNameFactory::NAME_SITES, $workspace->value));
+            return NotFoundResponse::because(sprintf('There is no root node %s in the workspace %s', NodeTypeNameFactory::NAME_SITES, $workspaceName->value));
         }
-        $filter = $query->descendantNodesFilter();
+
+        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
+        $searchTerm = $search?->toSearchTerm();
+        $propertyValueCriteria = $filterByProperty?->toPropertyValueCriteria();
+        $ordering = $sort?->toOrdering();
+
+        $filter = ContentGraph\Filter\FindDescendantNodesFilter::create($nodeTypeCriteria, $searchTerm, $propertyValueCriteria, $ordering, Pagination::fromLimitAndOffset($limit->value, $offset->value));
+        $nodes = $subgraph->findDescendantNodes($sitesNode->aggregateId, $filter);
         $total = $subgraph->countDescendantNodes($sitesNode->aggregateId, ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter));
-        return NodeListingResponse::from($subgraph->findDescendantNodes($sitesNode->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
+
+        return NodeListingResponse::from($nodes, $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
@@ -388,15 +363,17 @@ final readonly class Nodes
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+            $contentGraph = $contentRepository->getContentGraph($workspace);
         } catch (WorkspaceDoesNotExist | AccessDenied) {
             // the same 404 for a workspace the account may not read, so workspaces can't be probed
             return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
         }
+        $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
             // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
-            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+            $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
+        $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
@@ -424,11 +401,11 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Only child nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only child nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
-        ?PropertyCriteria $filterByProperty = null,
+        ?NodePropertyCriteria $filterByProperty = null,
         #[Parameter(in: 'query', description: 'Only child nodes with a property containing this text')]
         ?SearchTerm $search = null,
         #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
-        ?Sort $sort = null,
+        ?NodeSort $sort = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
@@ -438,21 +415,8 @@ final readonly class Nodes
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::fromInteger(0);
         $limit ??= Limit::fromInteger(25);
-        $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
-        if ($unsupportedSortFields !== []) {
-            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
-        }
-        try {
-            $propertyValue = $filterByProperty !== null ? PropertyValueCriteriaParser::parse($filterByProperty->value) : null;
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
-        }
-        try {
-            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
-            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
-        }
+        $propertyValueCriteria = $filterByProperty?->toPropertyValueCriteria();
+        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -467,7 +431,10 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        $unknownNodeTypes = $nodeTypeCriteria !== null ? array_values(array_filter(
+            [...$nodeTypeCriteria->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypeCriteria->explicitlyDisallowedNodeTypeNames->toStringArray()],
+            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
+        )) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
         }
@@ -479,21 +446,22 @@ final readonly class Nodes
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+            $contentGraph = $contentRepository->getContentGraph($workspace);
         } catch (WorkspaceDoesNotExist | AccessDenied) {
             // the same 404 for a workspace the account may not read, so workspaces can't be probed
             return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
         }
+        $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
             // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
-            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+            $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
+        $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
         }
-        $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
-        $filter = $query->childNodesFilter();
+        $filter = ContentGraph\Filter\FindChildNodesFilter::create($nodeTypeCriteria, $search?->toSearchTerm(), $propertyValueCriteria, $sort?->toOrdering(), Pagination::fromLimitAndOffset($limit->value, $offset->value));
         $total = $subgraph->countChildNodes($node->aggregateId, ContentGraph\Filter\CountChildNodesFilter::fromFindChildNodesFilter($filter));
         return NodeListingResponse::from($subgraph->findChildNodes($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
@@ -518,11 +486,11 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Only descendant nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only descendant nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
-        ?PropertyCriteria $filterByProperty = null,
+        ?NodePropertyCriteria $filterByProperty = null,
         #[Parameter(in: 'query', description: 'Only descendant nodes with a property containing this text')]
         ?SearchTerm $search = null,
         #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
-        ?Sort $sort = null,
+        ?NodeSort $sort = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
@@ -532,21 +500,8 @@ final readonly class Nodes
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::fromInteger(0);
         $limit ??= Limit::fromInteger(25);
-        $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
-        if ($unsupportedSortFields !== []) {
-            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
-        }
-        try {
-            $propertyValue = $filterByProperty !== null ? PropertyValueCriteriaParser::parse($filterByProperty->value) : null;
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
-        }
-        try {
-            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
-            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
-        }
+        $propertyValueCriteria = $filterByProperty?->toPropertyValueCriteria();
+        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -561,7 +516,10 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        $unknownNodeTypes = $nodeTypeCriteria !== null ? array_values(array_filter(
+            [...$nodeTypeCriteria->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypeCriteria->explicitlyDisallowedNodeTypeNames->toStringArray()],
+            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
+        )) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
         }
@@ -573,21 +531,22 @@ final readonly class Nodes
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+            $contentGraph = $contentRepository->getContentGraph($workspace);
         } catch (WorkspaceDoesNotExist | AccessDenied) {
             // the same 404 for a workspace the account may not read, so workspaces can't be probed
             return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
         }
+        $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
             // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
-            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+            $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
+        $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
         }
-        $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
-        $filter = $query->descendantNodesFilter();
+        $filter = ContentGraph\Filter\FindDescendantNodesFilter::create($nodeTypeCriteria, $search?->toSearchTerm(), $propertyValueCriteria, $sort?->toOrdering(), Pagination::fromLimitAndOffset($limit->value, $offset->value));
         $total = $subgraph->countDescendantNodes($node->aggregateId, ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter));
         return NodeListingResponse::from($subgraph->findDescendantNodes($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
@@ -620,12 +579,7 @@ final readonly class Nodes
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::fromInteger(0);
         $limit ??= Limit::fromInteger(25);
-        try {
-            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
-            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
-        }
+        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -640,7 +594,10 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        $unknownNodeTypes = $nodeTypeCriteria !== null ? array_values(array_filter(
+            [...$nodeTypeCriteria->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypeCriteria->explicitlyDisallowedNodeTypeNames->toStringArray()],
+            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
+        )) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
         }
@@ -652,26 +609,28 @@ final readonly class Nodes
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+            $contentGraph = $contentRepository->getContentGraph($workspace);
         } catch (WorkspaceDoesNotExist | AccessDenied) {
             // the same 404 for a workspace the account may not read, so workspaces can't be probed
             return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
         }
+        $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
             // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
-            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+            $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
+        $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
         }
-        $query = NodeQuery::create($nodeTypes, null, null, null, $offset, $limit);
+        // the content repository filters ancestors by node type only, the page is taken from all of them
         $ancestors = array_values(array_filter(
-            iterator_to_array($subgraph->findAncestorNodes($node->aggregateId, $query->ancestorNodesFilter()), false),
+            iterator_to_array($subgraph->findAncestorNodes($node->aggregateId, ContentGraph\Filter\FindAncestorNodesFilter::create($nodeTypeCriteria)), false),
             static fn (ContentGraph\Node $ancestor) => !$ancestor->classification->isRoot(),
         ));
         $total = count($ancestors);
-        return NodeListingResponse::from($query->page($ancestors), $total, ListingLinks::for($request, $offset, $limit, $total));
+        return NodeListingResponse::from(array_slice($ancestors, $offset->value, $limit->value), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
@@ -696,11 +655,11 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Only referenced nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only referenced nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
-        ?PropertyCriteria $filterByProperty = null,
+        ?NodePropertyCriteria $filterByProperty = null,
         #[Parameter(in: 'query', description: 'Only referenced nodes with a property containing this text')]
         ?SearchTerm $search = null,
         #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
-        ?Sort $sort = null,
+        ?NodeSort $sort = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
@@ -710,21 +669,8 @@ final readonly class Nodes
     ): NodeReferenceListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::fromInteger(0);
         $limit ??= Limit::fromInteger(25);
-        $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
-        if ($unsupportedSortFields !== []) {
-            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
-        }
-        try {
-            $propertyValue = $filterByProperty !== null ? PropertyValueCriteriaParser::parse($filterByProperty->value) : null;
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
-        }
-        try {
-            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
-            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
-        }
+        $propertyValueCriteria = $filterByProperty?->toPropertyValueCriteria();
+        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -739,7 +685,10 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        $unknownNodeTypes = $nodeTypeCriteria !== null ? array_values(array_filter(
+            [...$nodeTypeCriteria->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypeCriteria->explicitlyDisallowedNodeTypeNames->toStringArray()],
+            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
+        )) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
         }
@@ -751,21 +700,29 @@ final readonly class Nodes
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+            $contentGraph = $contentRepository->getContentGraph($workspace);
         } catch (WorkspaceDoesNotExist | AccessDenied) {
             // the same 404 for a workspace the account may not read, so workspaces can't be probed
             return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
         }
+        $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
             // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
-            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+            $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
+        $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
         }
-        $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
-        $filter = $query->referencesFilter($filterByName);
+        $filter = ContentGraph\Filter\FindReferencesFilter::create(
+            nodeTypes: $nodeTypeCriteria,
+            nodeSearchTerm: $search?->toSearchTerm(),
+            nodePropertyValue: $propertyValueCriteria,
+            referenceName: $filterByName?->toReferenceName(),
+            ordering: $sort?->toOrdering(),
+            pagination: Pagination::fromLimitAndOffset($limit->value, $offset->value),
+        );
         $total = $subgraph->countReferences($node->aggregateId, ContentGraph\Filter\CountReferencesFilter::fromFindReferencesFilter($filter));
         return NodeReferenceListingResponse::from($subgraph->findReferences($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
     }
@@ -792,11 +749,11 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Only referencing nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only referencing nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
-        ?PropertyCriteria $filterByProperty = null,
+        ?NodePropertyCriteria $filterByProperty = null,
         #[Parameter(in: 'query', description: 'Only referencing nodes with a property containing this text')]
         ?SearchTerm $search = null,
         #[Parameter(in: 'query', description: 'The fields to sort by, comma-separated, each ascending unless prefixed with -: properties.<name>, timestamps.created, timestamps.lastModified, timestamps.originalCreated, timestamps.originalLastModified')]
-        ?Sort $sort = null,
+        ?NodeSort $sort = null,
         #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
         ?Offset $offset = null,
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
@@ -806,21 +763,8 @@ final readonly class Nodes
     ): NodeReferenceListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::fromInteger(0);
         $limit ??= Limit::fromInteger(25);
-        $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
-        if ($unsupportedSortFields !== []) {
-            return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
-        }
-        try {
-            $propertyValue = $filterByProperty !== null ? PropertyValueCriteriaParser::parse($filterByProperty->value) : null;
-        } catch (\InvalidArgumentException $exception) {
-            return BadRequestResponse::because(sprintf('filterByProperty is invalid: %s', $exception->getMessage()));
-        }
-        try {
-            $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
-        } catch (\InvalidArgumentException $exception) {
-            // e.g. an empty node type name in "!" or "Neos.Neos:Document,"
-            return BadRequestResponse::because(sprintf('filterByNodeType is invalid: %s', $exception->getMessage()));
-        }
+        $propertyValueCriteria = $filterByProperty?->toPropertyValueCriteria();
+        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
         // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
@@ -835,7 +779,10 @@ final readonly class Nodes
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
         $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypes !== null ? NodeQuery::unknownNodeTypes($nodeTypes, $nodeTypeManager) : [];
+        $unknownNodeTypes = $nodeTypeCriteria !== null ? array_values(array_filter(
+            [...$nodeTypeCriteria->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypeCriteria->explicitlyDisallowedNodeTypeNames->toStringArray()],
+            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
+        )) : [];
         if ($unknownNodeTypes !== []) {
             return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
         }
@@ -847,21 +794,29 @@ final readonly class Nodes
         }
         $workspace = $workspaceName->toWorkspaceName();
         try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
+            $contentGraph = $contentRepository->getContentGraph($workspace);
         } catch (WorkspaceDoesNotExist | AccessDenied) {
             // the same 404 for a workspace the account may not read, so workspaces can't be probed
             return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
         }
+        $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
             // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
-            $subgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($point, VisibilityConstraints::excludeSubtreeTags($subgraph->getVisibilityConstraints()->excludedSubtreeTags->without(NeosSubtreeTag::removed())));
+            $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
+        $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
         }
-        $query = NodeQuery::create($nodeTypes, $propertyValue, $search, $sort, $offset, $limit);
-        $filter = $query->backReferencesFilter($filterByName);
+        $filter = ContentGraph\Filter\FindBackReferencesFilter::create(
+            nodeTypes: $nodeTypeCriteria,
+            nodeSearchTerm: $search?->toSearchTerm(),
+            nodePropertyValue: $propertyValueCriteria,
+            referenceName: $filterByName?->toReferenceName(),
+            ordering: $sort?->toOrdering(),
+            pagination: Pagination::fromLimitAndOffset($limit->value, $offset->value),
+        );
         $total = $subgraph->countBackReferences($node->aggregateId, ContentGraph\Filter\CountBackReferencesFilter::fromFindBackReferencesFilter($filter));
         return NodeReferenceListingResponse::from($subgraph->findBackReferences($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
     }

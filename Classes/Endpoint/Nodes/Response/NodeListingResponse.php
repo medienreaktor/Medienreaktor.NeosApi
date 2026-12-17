@@ -15,7 +15,8 @@ use Neos\OpenApi\Response\ApiResponse;
 use Neos\Schematic\Discovery\AutoDiscoveringSchema;
 
 /**
- * A page of nodes, as JSON:API's top level: the nodes in data, the total in meta, the other pages in links
+ * A page of nodes, as JSON:API's top level: the nodes in data, the total in meta, the other pages in links (null for
+ * listNodes' nodeAggregateIds, all on one page)
  */
 final readonly class NodeListingResponse implements ApiResponse, ProvidesSchema
 {
@@ -24,7 +25,7 @@ final readonly class NodeListingResponse implements ApiResponse, ProvidesSchema
     private function __construct(
         public NodeList $data,
         public ListingMeta $meta,
-        public ListingLinks $links,
+        public ?ListingLinks $links,
     ) {
     }
 
@@ -32,7 +33,7 @@ final readonly class NodeListingResponse implements ApiResponse, ProvidesSchema
      * @param iterable<ContentGraph\Node> $nodes the nodes of this page
      * @param int $total how many nodes there are on all pages
      */
-    public static function from(iterable $nodes, int $total, ListingLinks $links): self
+    public static function from(iterable $nodes, int $total, ?ListingLinks $links): self
     {
         return new self(NodeList::from($nodes), new ListingMeta($total), $links);
     }
