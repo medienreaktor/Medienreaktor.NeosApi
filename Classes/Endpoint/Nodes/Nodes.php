@@ -99,7 +99,7 @@ use Neos\OpenApi\Attributes\RequestBody;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
- * The nodes of the content repositories, read directly, without Fusion
+ * The nodes
  */
 final readonly class Nodes
 {
