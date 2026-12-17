@@ -1108,6 +1108,40 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertStringContainsString('no document with a uriPathSegment property', self::json($response)['detail']);
     }
 
+    #[Test]
+    public function movesNodesBeforeASiblingOrBelowAParent(): void
+    {
+        $this->requireLiveWorkspaceAndAdministrator();
+        $siteNodeId = $this->siteNodeId();
+        $token = $this->token('admin-machine', 'nodes.read nodes.create nodes.update');
+        [$a, $b, $c] = [$this->createPage($token, $siteNodeId, 'A'), $this->createPage($token, $siteNodeId, 'B'), $this->createPage($token, $siteNodeId, 'C')];
+        $pagesBelow = fn (string $parent) => array_values(array_intersect(array_column(self::json($this->get(self::path($parent . '/children', self::IN_LIVE), $token))['data'], 'nodeAggregateId'), [$a, $b, $c]));
+
+        // before a sibling, below its parent
+        $response = $this->post(self::path($c . '/move', self::IN_LIVE), $token, ['succeedingSiblingNodeAggregateId' => $a]);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame($c, self::json($response)['nodeAggregateId']);
+        self::assertSame([$c, $a, $b], $pagesBelow($siteNodeId));
+
+        // below a parent, as its last child
+        $response = $this->post(self::path($b . '/move', self::IN_LIVE), $token, ['parentNodeAggregateId' => $a]);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame([$c, $a], $pagesBelow($siteNodeId));
+        self::assertSame([$b], $pagesBelow($a));
+
+        // back below the site, before c
+        $response = $this->post(self::path($b . '/move', self::IN_LIVE), $token, ['parentNodeAggregateId' => $siteNodeId, 'succeedingSiblingNodeAggregateId' => $c]);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame([$b, $c, $a], $pagesBelow($siteNodeId));
+
+        // a sibling that isn't a child of the parent, a node inside itself
+        $response = $this->post(self::path($c . '/move', self::IN_LIVE), $token, ['parentNodeAggregateId' => $a, 'succeedingSiblingNodeAggregateId' => $b]);
+        self::assertSame(422, $response->getStatusCode(), (string)$response->getBody());
+        $response = $this->post(self::path($a . '/move', self::IN_LIVE), $token, ['parentNodeAggregateId' => $this->mainCollection($token, $a)]);
+        self::assertSame(422, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame([$b, $c, $a], $pagesBelow($siteNodeId));
+    }
+
     /**
      * A Neos.Demo page below the parent in live and en_US, its title the given one
      */

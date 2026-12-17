@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\Nodes;
 use Behat\Transliterator\Transliterator;
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
-use Neos\Api\Endpoint\Nodes\Domain\NodeMoveCommand;
 use Neos\Api\Endpoint\Nodes\Domain\NodeRestoration;
 use Neos\Api\Endpoint\Nodes\Domain\NodeVariation;
 use Neos\Api\Endpoint\Nodes\Domain\PropertyValues;
@@ -46,6 +45,8 @@ use Neos\ContentRepository\Core\DimensionSpace\OriginDimensionSpacePoint;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Command\CreateNodeAggregateWithNode;
 use Neos\ContentRepository\Core\Feature\NodeCreation\Dto\NodeAggregateIdsByNodePaths;
 use Neos\ContentRepository\Core\Feature\NodeModification\Command\SetNodeProperties;
+use Neos\ContentRepository\Core\Feature\NodeMove\Command\MoveNodeAggregate;
+use Neos\ContentRepository\Core\Feature\NodeMove\Dto\RelationDistributionStrategy;
 use Neos\ContentRepository\Core\Feature\NodeReferencing\Command\SetNodeReferences;
 use Neos\ContentRepository\Core\Feature\NodeTypeChange\Command\ChangeNodeAggregateType;
 use Neos\ContentRepository\Core\Feature\NodeTypeChange\Dto\NodeAggregateTypeChangeChildConstraintConflictResolutionMarkWithTagStrategy;
@@ -112,7 +113,6 @@ final readonly class Nodes
         private NodeUriPathSegmentGenerator $nodeUriPathSegmentGenerator,
         private NodeVariation $nodeVariation,
         private NodeRestoration $nodeRestoration,
-        private NodeMoveCommand $nodeMoveCommand,
         private NodeDuplicationService $nodeDuplicationService,
     ) {
     }
@@ -1364,8 +1364,36 @@ final readonly class Nodes
             return BadRequestResponse::because('Give parentNodeAggregateId or succeedingSiblingNodeAggregateId, or both');
         }
 
+        // the other variants move as the node type's options.moveNodeStrategy says, as in Neos UI, which configures
+        // gatherAll for documents and scatter for content; gatherAll without one, the safe choice
+        $moveNodeStrategy = $contentRepository->getNodeTypeManager()->getNodeType($node->nodeTypeName)?->getConfiguration('options.moveNodeStrategy') ?? RelationDistributionStrategy::STRATEGY_GATHER_ALL->value;
+        $strategy = is_string($moveNodeStrategy) ? RelationDistributionStrategy::tryFrom($moveNodeStrategy) : null;
+        if ($strategy === null) {
+            return ServerErrorResponse::because(sprintf('The node type %s has an invalid options.moveNodeStrategy', $node->nodeTypeName->value));
+        }
+
+        // as Neos UI: the other neighbour as well, the content repository uses it in the points the sibling isn't in.
+        // The child before the sibling, the last one without a sibling, none if the sibling isn't a child of the parent
+        // (the content repository rejects that)
+        $otherChildren = $subgraph->findChildNodes($parent->aggregateId, ContentGraph\Filter\FindChildNodesFilter::create())
+            ->filter(fn (ContentGraph\Node $child) => !$child->aggregateId->equals($node->aggregateId));
+        $precedingSibling = match (true) {
+            $sibling === null => $otherChildren->last(),
+            $otherChildren->toNodeAggregateIds()->contain($sibling->aggregateId) => $otherChildren->previous($sibling),
+            default => null,
+        };
+
         try {
-            $contentRepository->handle($this->nodeMoveCommand->create($node, $parent, $sibling));
+            $contentRepository->handle(MoveNodeAggregate::create(
+                $workspaceName->toWorkspaceName(),
+                $point,
+                $node->aggregateId,
+                $strategy,
+                // as Neos UI: the parent only if it changes
+                $subgraph->findParentNode($node->aggregateId)?->aggregateId->equals($parent->aggregateId) === true ? null : $parent->aggregateId,
+                $precedingSibling?->aggregateId,
+                $sibling?->aggregateId,
+            ));
         } catch (AccessDenied) {
             return ForbiddenResponse::because(sprintf('You may not move the node %s in the workspace %s', $node->aggregateId->value, $workspaceName->value));
         } catch (NodeAggregateDoesCurrentlyNotCoverDimensionSpacePointSet | NodeNameIsAlreadyCovered $e) {
