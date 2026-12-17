@@ -51,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PATCH …/nodes/{nodeAggregateId}/properties` takes `{"properties": {"title": "Home"}}`,
   `…/references` takes `{"references": {"relatedPages": […]}}`, as `createNode` does, no longer
   the bare map. The bare map is a 400.
+- **Breaking: a malformed reference is a 400, no longer a 422.** In `createNode` and
+  `updateNodeReferences` the body's schema describes each reference
+  (`{"nodeAggregateId": "…", "properties": {…}}`, `properties` optional, nothing else): no list, no or
+  an invalid `nodeAggregateId` or another field is a 400 with its pointer. Unknown references,
+  targets and properties stay a 422.
 - **Breaking: `listNodes` without `nodeAggregateIds` lists the whole workspace**, below
   the root node `Neos.Neos:Sites`, no longer below the default site's node.
 - **Breaking: `listNodes` takes `nodeAggregateIds` instead of `filterByNodeAggregateId`.** It reads

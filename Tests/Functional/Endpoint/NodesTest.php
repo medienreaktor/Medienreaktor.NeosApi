@@ -592,6 +592,18 @@ class NodesTest extends ContentRepositoryTestCase
         // the body's schema rejects anything but a map of references: a list, the bare map without references
         self::assertSame(400, $this->patch(self::referencesPath('some-node', ['workspaceName' => 'user-editor']), $token, ['references' => [['nodeAggregateId' => 'other-node']]])->getStatusCode());
         self::assertSame(400, $this->patch(self::referencesPath('some-node', ['workspaceName' => 'user-editor']), $token, ['relatedPages' => []])->getStatusCode());
+        // and the form of each reference, before the content repository is looked up
+        foreach (
+            [
+            'not a list' => ['relatedPages' => ['nodeAggregateId' => 'other-node']],
+            'no id' => ['relatedPages' => [['properties' => []]]],
+            'an invalid id' => ['relatedPages' => [['nodeAggregateId' => 'Not An Id']]],
+            'another field' => ['relatedPages' => [['nodeAggregateId' => 'other-node', 'node' => []]]],
+            ] as $case => $references
+        ) {
+            $response = $this->patch(self::referencesPath('some-node', ['workspaceName' => 'user-editor']), $token, ['references' => $references]);
+            self::assertSame(400, $response->getStatusCode(), $case . ': ' . $response->getBody());
+        }
     }
 
     #[Test]
@@ -780,6 +792,10 @@ class NodesTest extends ContentRepositoryTestCase
         $response = $this->post(self::path('', self::IN_LIVE), $token, ['nodeType' => 'Neos.Demo:Document.Page', 'parentNodeAggregateId' => $siteNodeId, 'nodeAggregateId' => 'redirect-page', 'properties' => ['title' => 'Thanks'], 'tetheredDescendantNodeAggregateIds' => ['main' => 'form-main']]);
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
         $form = ['nodeType' => 'Neos.Demo:Content.ContactForm', 'parentNodeAggregateId' => 'form-main', 'nodeAggregateId' => 'contact-form'];
+
+        // the form of a reference is the body's: a 400
+        $response = $this->post(self::path('', self::IN_LIVE), $token, $form + ['references' => ['redirect' => [['id' => 'redirect-page']]]]);
+        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
 
         // checked as SetNodeReferences checks them, before the node is created: no node without its references
         foreach (

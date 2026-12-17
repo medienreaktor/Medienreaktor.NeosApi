@@ -22,7 +22,7 @@ final readonly class NodeCreate implements ProvidesSchema
 {
     /**
      * @param array<string, mixed> $properties
-     * @param array<string, mixed> $references
+     * @param array<string, list<array{nodeAggregateId: string, properties?: array<string, mixed>}>> $references
      * @param array<string, string> $tetheredDescendantNodeAggregateIds by node path, e.g. main
      */
     public function __construct(
@@ -54,7 +54,7 @@ final readonly class NodeCreate implements ProvidesSchema
                 references: ObjectSchema::create(
                     description: 'The references to set, by name as for updateNodeReferences: [{"nodeAggregateId": "…", "properties": {…}}], properties optional. Set right after the node is created (SetNodeReferences): if they can\'t be, the node stays without them',
                     examples: [['relatedPages' => [['nodeAggregateId' => 'a3474e1d-dd60-4a84-82b1-18d2f21891a3']]]],
-                    additionalProperties: true,
+                    additionalProperties: NodeReferencesUpdate::referenceList(),
                 ),
                 tetheredDescendantNodeAggregateIds: ObjectSchema::create(
                     description: 'The aggregate ids of tethered descendants by node path (e.g. main, or main/teaser below it), the others get new ones. To know them before the node exists, e.g. to create nodes in its main collection right after it',

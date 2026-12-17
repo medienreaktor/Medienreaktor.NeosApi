@@ -61,9 +61,9 @@ final readonly class PropertyValues
     /**
      * References by name as Node has them, each name replaced by its list, an empty list removes them:
      * {"relatedPages": [{"nodeAggregateId": "…", "properties": {…}}]}, properties optional and converted by the types
-     * the reference declares
+     * the reference declares. Their form is NodeReferencesUpdate::referenceList(), the bodies' schemas checked it
      *
-     * @param array<mixed> $values
+     * @param array<string, list<array{nodeAggregateId: string, properties?: array<string, mixed>}>> $values
      * @throws InvalidPropertyValue
      */
     public function referencesToWrite(NodeType $nodeType, array $values): NodeReferencesToWrite
@@ -74,14 +74,11 @@ final readonly class PropertyValues
             if (!$nodeType->hasReference($name)) {
                 throw new InvalidPropertyValue(sprintf('The node type %s has no reference %s', $nodeType->name->value, $name));
             }
-            if (!is_array($references) || !array_is_list($references)) {
-                throw new InvalidPropertyValue(sprintf('The references %s must be a list of {"nodeAggregateId": "…", "properties": {…}}', $name));
-            }
             /** @var array<string, array{type?: string}> $declaredProperties */
             $declaredProperties = $nodeType->getReferences()[$name]['properties'] ?? [];
             $referencesForNames[] = NodeReferencesForName::fromReferences(
                 ReferenceName::fromString($name),
-                array_map(fn (mixed $reference) => $this->reference($name, $declaredProperties, $reference), $references),
+                array_map(fn (array $reference) => $this->reference($name, $declaredProperties, $reference), $references),
             );
         }
         return NodeReferencesToWrite::create(...$referencesForNames);
@@ -131,20 +128,13 @@ final readonly class PropertyValues
 
     /**
      * @param array<string, array{type?: string}> $declaredProperties
+     * @param array{nodeAggregateId: string, properties?: array<string, mixed>} $reference
      */
-    private function reference(string $name, array $declaredProperties, mixed $reference): NodeReferenceToWrite
+    private function reference(string $name, array $declaredProperties, array $reference): NodeReferenceToWrite
     {
-        $properties = is_array($reference) ? $reference['properties'] ?? [] : null;
-        if (!is_array($reference) || !is_string($reference['nodeAggregateId'] ?? null) || !is_array($properties) || array_diff(array_keys($reference), ['nodeAggregateId', 'properties']) !== []) {
-            throw new InvalidPropertyValue(sprintf('A reference %s must be {"nodeAggregateId": "…", "properties": {…}}, properties optional', $name));
-        }
-        try {
-            $target = NodeAggregateId::fromString($reference['nodeAggregateId']);
-        } catch (\InvalidArgumentException) {
-            throw new InvalidPropertyValue(sprintf('"%s" is no node aggregate id, in the references %s', $reference['nodeAggregateId'], $name));
-        }
+        $target = NodeAggregateId::fromString($reference['nodeAggregateId']);
         $converted = [];
-        foreach ($properties as $propertyName => $value) {
+        foreach ($reference['properties'] ?? [] as $propertyName => $value) {
             $propertyName = (string)$propertyName;
             $type = $declaredProperties[$propertyName]['type'] ?? null;
             if ($type === null) {
