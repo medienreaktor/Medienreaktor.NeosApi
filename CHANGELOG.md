@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `updateNodeReferences` returns the plain node. `listNodeVariants` takes no `include`.
   `listNodeAncestors` isn't paged: it lists all ancestors, `links` is null. Unlike
   `include=ancestors` it ends with the content repository's root node `Neos.Neos:Sites`.
+- **Breaking: `updateNodeProperties` and `updateNodeReferences` take the map in a field.**
+  `PATCH …/nodes/{nodeAggregateId}/properties` takes `{"properties": {"title": "Home"}}`,
+  `…/references` takes `{"references": {"relatedPages": […]}}`, as `createNode` does, no longer
+  the bare map. The bare map is a 400.
 - **Breaking: `listNodes` without `nodeAggregateIds` lists the whole workspace**, below
   the root node `Neos.Neos:Sites`, no longer below the default site's node.
 - **Breaking: `listNodes` takes `nodeAggregateIds` instead of `filterByNodeAggregateId`.** It reads

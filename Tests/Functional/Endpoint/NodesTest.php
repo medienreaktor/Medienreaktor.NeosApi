@@ -264,7 +264,7 @@ class NodesTest extends ContentRepositoryTestCase
     public function updatesPropertiesOnlyInAGivenWorkspace(): void
     {
         $token = $this->token('editor-machine', 'nodes.update');
-        $body = ['title' => 'Home', 'teaser' => null];
+        $body = ['properties' => ['title' => 'Home', 'teaser' => null]];
 
         $response = $this->patch(self::propertiesPath('some-node', ['workspaceName' => 'user-editor']), $token, $body);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
@@ -286,10 +286,11 @@ class NodesTest extends ContentRepositoryTestCase
         $token = $this->token('editor-machine', 'nodes.update');
         $path = self::propertiesPath('some-node', ['workspaceName' => 'user-editor']);
 
-        // the body's schema rejects anything but a map, e.g. a list
-        self::assertSame(400, $this->patch($path, $token, ['title', 'Home'])->getStatusCode());
+        // the body's schema rejects anything but a map of properties: a list, the bare map without properties
+        self::assertSame(400, $this->patch($path, $token, ['properties' => ['title', 'Home']])->getStatusCode());
+        self::assertSame(400, $this->patch($path, $token, ['title' => 'Home'])->getStatusCode());
 
-        $response = $this->patch(self::propertiesPath('some-node', ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{not json}']), $token, ['title' => 'Home']);
+        $response = $this->patch(self::propertiesPath('some-node', ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{not json}']), $token, ['properties' => ['title' => 'Home']]);
         self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('/query/dimensionSpacePoint', self::json($response)['issues'][0]['pointer']);
     }
@@ -298,7 +299,7 @@ class NodesTest extends ContentRepositoryTestCase
     public function updatingPropertiesRequiresTheScopeAndThePrivilege(): void
     {
         $path = self::propertiesPath('some-node', ['workspaceName' => 'user-editor']);
-        $body = ['title' => 'Home'];
+        $body = ['properties' => ['title' => 'Home']];
 
         // reading isn't enough
         $response = $this->patch($path, $this->token('editor-machine', 'nodes.read'), $body);
@@ -580,7 +581,7 @@ class NodesTest extends ContentRepositoryTestCase
     public function updatesReferencesOnlyInAGivenWorkspace(): void
     {
         $token = $this->token('editor-machine', 'nodes.update');
-        $body = ['relatedPages' => [['nodeAggregateId' => 'other-node']], 'teasers' => []];
+        $body = ['references' => ['relatedPages' => [['nodeAggregateId' => 'other-node']], 'teasers' => []]];
 
         $response = $this->patch(self::referencesPath('some-node', ['workspaceName' => 'user-editor']), $token, $body);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
@@ -588,15 +589,16 @@ class NodesTest extends ContentRepositoryTestCase
 
         // without a point, the one without dimensions: as far as the content repository lookup
         self::assertSame(404, $this->patch(self::referencesPath('some-node', ['dimensionSpacePoint' => null]), $token, $body)->getStatusCode());
-        // the body's schema rejects anything but a map, e.g. a list
-        self::assertSame(400, $this->patch(self::referencesPath('some-node', ['workspaceName' => 'user-editor']), $token, [['nodeAggregateId' => 'other-node']])->getStatusCode());
+        // the body's schema rejects anything but a map of references: a list, the bare map without references
+        self::assertSame(400, $this->patch(self::referencesPath('some-node', ['workspaceName' => 'user-editor']), $token, ['references' => [['nodeAggregateId' => 'other-node']]])->getStatusCode());
+        self::assertSame(400, $this->patch(self::referencesPath('some-node', ['workspaceName' => 'user-editor']), $token, ['relatedPages' => []])->getStatusCode());
     }
 
     #[Test]
     public function updatingReferencesRequiresTheScopeAndThePrivilege(): void
     {
         $path = self::referencesPath('some-node', ['workspaceName' => 'user-editor']);
-        $body = ['relatedPages' => []];
+        $body = ['references' => ['relatedPages' => []]];
 
         $response = $this->patch($path, $this->token('editor-machine', 'nodes.read'), $body);
         self::assertSame(403, $response->getStatusCode(), (string)$response->getBody());
@@ -847,7 +849,7 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame('{"language":"en_US"}', self::json($this->get(self::path($child, self::IN_LIVE), $token))['originDimensionSpacePoint']);
 
         // the references and back references with the nodes at their other end
-        $response = $this->patch(self::path($siteNodeId . '/references', self::IN_LIVE), $token, ['metaNavigationItems' => [['nodeAggregateId' => $child], ['nodeAggregateId' => $parent]]]);
+        $response = $this->patch(self::path($siteNodeId . '/references', self::IN_LIVE), $token, ['references' => ['metaNavigationItems' => [['nodeAggregateId' => $child], ['nodeAggregateId' => $parent]]]]);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame($siteNodeId, self::json($response)['nodeAggregateId']);
         $response = $this->get(self::path($siteNodeId . '/references', self::IN_LIVE), $token);

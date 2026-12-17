@@ -713,7 +713,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/properties',
         method: 'PATCH',
         summary: 'Change the properties of a node',
-        description: 'Sets the given properties of the node in the workspace and dimension space point (SetNodeProperties) and leaves the others as they are, null unsets one. The body is the properties by name, the response the node as getNode returns it. Properties the node type doesn\'t declare or values that don\'t fit their type are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node in the workspace is up to its workspace roles and node privileges (else a 403), as in the Neos backend.',
+        description: 'Sets the given properties of the node in the workspace and dimension space point (SetNodeProperties) and leaves the others as they are, null unsets one. The body has them by name in properties, e.g. {"properties": {"title": "Home"}}, the response the node as getNode returns it. Properties the node type doesn\'t declare or values that don\'t fit their type are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node in the workspace is up to its workspace roles and node privileges (else a 403), as in the Neos backend.',
         operationId: 'updateNodeProperties',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -723,8 +723,7 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-        #[RequestBody(description: 'The properties to change by name')] NodePropertiesUpdate $properties,
-        ServerRequestInterface $request,
+        #[RequestBody(description: 'The properties to change by name')] NodePropertiesUpdate $update,
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
@@ -751,18 +750,14 @@ final readonly class Nodes
             return UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
         }
 
-        // NodePropertiesUpdate only validated the body, a map schematic can't build
-        /** @var array<string, mixed> $values */
-        $values = json_decode((string)$request->getBody(), true, flags: JSON_THROW_ON_ERROR);
-
         try {
-            $propertyValues = $this->propertyValues->toWrite($nodeType, $values);
+            $propertyValues = $this->propertyValues->toWrite($nodeType, $update->properties);
         } catch (InvalidPropertyValue $e) {
             return UnprocessableContentResponse::because($e->getMessage());
         }
 
         // the content repository rejects a command without changes
-        if ($values !== []) {
+        if ($update->properties !== []) {
             try {
                 // in the requested point, not the node's origin: the content repository decides whether it may be changed there
                 $contentRepository->handle(SetNodeProperties::create($workspaceName->toWorkspaceName(), $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $propertyValues));
@@ -928,7 +923,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/references',
         method: 'PATCH',
         summary: 'Change the references of a node',
-        description: 'Sets the given references of the node in the workspace and dimension space point (SetNodeReferences): each name\'s list replaces all of its references, in its order, an empty list removes them, the names left out stay as they are. The body is the references by name as Node has them, e.g. {"relatedPages": [{"nodeAggregateId": "…"}]}, a reference\'s properties are optional and in the form of node properties. References the node type doesn\'t declare, targets that don\'t exist or aren\'t in the dimension space point, ones the reference doesn\'t allow (its node types or maxItems), or properties that can\'t be written are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it, listNodeReferences lists its references.',
+        description: 'Sets the given references of the node in the workspace and dimension space point (SetNodeReferences): each name\'s list replaces all of its references, in its order, an empty list removes them, the names left out stay as they are. The body has them by name in references, in the form Node has them, e.g. {"references": {"relatedPages": [{"nodeAggregateId": "…"}]}}, a reference\'s properties are optional and in the form of node properties. References the node type doesn\'t declare, targets that don\'t exist or aren\'t in the dimension space point, ones the reference doesn\'t allow (its node types or maxItems), or properties that can\'t be written are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the node as getNode returns it, listNodeReferences lists its references.',
         operationId: 'updateNodeReferences',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -938,8 +933,7 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-        #[RequestBody(description: 'The references to change by name')] NodeReferencesUpdate $references,
-        ServerRequestInterface $request,
+        #[RequestBody(description: 'The references to change by name')] NodeReferencesUpdate $update,
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
@@ -966,18 +960,14 @@ final readonly class Nodes
             return UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
         }
 
-        // NodeReferencesUpdate only validated the body, a map schematic can't build
-        /** @var array<string, mixed> $values */
-        $values = json_decode((string)$request->getBody(), true, flags: JSON_THROW_ON_ERROR);
-
         try {
-            $referencesToWrite = $this->propertyValues->referencesToWrite($nodeType, $values);
+            $referencesToWrite = $this->propertyValues->referencesToWrite($nodeType, $update->references);
         } catch (InvalidPropertyValue $e) {
             return UnprocessableContentResponse::because($e->getMessage());
         }
 
         // the content repository rejects a command without changes
-        if ($values !== []) {
+        if ($update->references !== []) {
             try {
                 // in the requested point, as updateProperties: the content repository decides whether it may be changed there
                 $contentRepository->handle(SetNodeReferences::create($workspaceName->toWorkspaceName(), $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $referencesToWrite));
