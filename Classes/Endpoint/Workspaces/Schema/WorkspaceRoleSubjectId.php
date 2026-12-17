@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\Workspaces\Schema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * Who a workspace role is assigned to, by its type: the ID of a Neos user or the identifier of a Flow role
@@ -21,7 +20,8 @@ final readonly class WorkspaceRoleSubjectId implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public static function schema(): Schema

@@ -7,7 +7,6 @@ namespace Neos\Api\Shared\Parameter;
 use Neos\JsonSchema\IntegerSchema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
-use Neos\Schematic\Schematic;
 
 /**
  * Where a page of a list starts: ?offset=50, how many items are skipped
@@ -21,7 +20,8 @@ final readonly class Offset implements ProvidesSchema
 
     public static function fromInteger(int $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

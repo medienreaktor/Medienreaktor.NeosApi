@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\NodeTypes\Schema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 final readonly class NodeTypeName implements ProvidesSchema
 {
@@ -18,7 +17,8 @@ final readonly class NodeTypeName implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

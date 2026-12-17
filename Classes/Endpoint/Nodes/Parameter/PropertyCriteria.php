@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\Nodes\Parameter;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * The property comparisons of filterByProperty, in the syntax of Neos\ContentRepository\Core\Projection\ContentGraph\Filter\PropertyValue\PropertyValueCriteriaParser
@@ -21,7 +20,8 @@ final readonly class PropertyCriteria implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public static function schema(): Schema

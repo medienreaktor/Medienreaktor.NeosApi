@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\Assets\Schema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 final readonly class AssetSourceId implements ProvidesSchema
 {
@@ -18,7 +17,8 @@ final readonly class AssetSourceId implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public static function schema(): Schema

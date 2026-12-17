@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\Users\Schema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * The password of a new account, with the limits of the Neos user module
@@ -21,7 +20,8 @@ final readonly class Password implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public static function schema(): Schema

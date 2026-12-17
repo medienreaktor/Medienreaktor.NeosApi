@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\Workspaces\Parameter;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * The tags of filterByTag, comma-separated, as Nodes\Schema\SubtreeTag
@@ -26,7 +25,8 @@ final readonly class SubtreeTags implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

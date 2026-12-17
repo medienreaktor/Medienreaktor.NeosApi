@@ -7,7 +7,6 @@ namespace Neos\Api\Shared\Parameter;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * What to include in a resource beyond its own fields: a comma-separated list of paths
@@ -21,7 +20,8 @@ final readonly class IncludePaths implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

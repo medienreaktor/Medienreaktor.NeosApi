@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\Sites\Schema;
 use Neos\JsonSchema\IntegerSchema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
-use Neos\Schematic\Schematic;
 
 /**
  * The port of a domain, with the limits the Domain entity is validated with
@@ -21,7 +20,8 @@ final readonly class Port implements ProvidesSchema
 
     public static function fromInteger(int $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public static function schema(): Schema

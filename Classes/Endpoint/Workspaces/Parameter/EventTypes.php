@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\Workspaces\Parameter;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * The event types of filterByEventType, comma-separated: the short names of the event classes, as an event's type
@@ -23,7 +22,8 @@ final readonly class EventTypes implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

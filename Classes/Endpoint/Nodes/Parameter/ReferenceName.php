@@ -8,7 +8,6 @@ use Neos\ContentRepository\Core\SharedModel\Node;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * The name of the references to list (filterByName)
@@ -22,7 +21,8 @@ final readonly class ReferenceName implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public function toReferenceName(): Node\ReferenceName

@@ -8,7 +8,6 @@ use Neos\ContentRepository\Core\Feature\SubtreeTagging\Dto;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 final readonly class SubtreeTag implements ProvidesSchema
 {
@@ -19,7 +18,8 @@ final readonly class SubtreeTag implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public function toSubtreeTag(): Dto\SubtreeTag

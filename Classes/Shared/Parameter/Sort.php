@@ -7,7 +7,6 @@ namespace Neos\Api\Shared\Parameter;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * How to sort a list, as JSON:API's sort: comma-separated fields, ascending unless prefixed with -
@@ -21,7 +20,8 @@ final readonly class Sort implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

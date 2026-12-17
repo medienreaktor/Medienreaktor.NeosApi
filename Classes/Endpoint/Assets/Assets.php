@@ -32,6 +32,7 @@ use Neos\Api\Shared\Schema\ListingLinks;
 use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Flow\ResourceManagement\Exception as ResourceException;
 use Neos\Flow\ResourceManagement\ResourceManager;
+use Neos\JsonSchema\Validation\ValidationFailedException;
 use Neos\Media\Domain\Model;
 use Neos\Media\Domain\Model\AssetSource\AssetNotFoundExceptionInterface;
 use Neos\Media\Domain\Model\AssetSource\AssetProxy\HasRemoteOriginalInterface;
@@ -52,7 +53,6 @@ use Neos\Media\Exception\ImageFileException;
 use Neos\OpenApi\Attributes\Operation;
 use Neos\OpenApi\Attributes\Parameter;
 use Neos\OpenApi\Attributes\RequestBody;
-use Neos\Schematic\Exception\InstantiationFailed;
 use Neos\Utility\MediaTypes;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -558,13 +558,13 @@ final readonly class Assets
         }
         try {
             $title = $title !== null ? Schema\AssetTitle::fromString($title) : null;
-        } catch (InstantiationFailed) {
+        } catch (ValidationFailedException) {
             return BadRequestResponse::because(sprintf('title must have at most %d characters', Schema\AssetTitle::MAX_LENGTH));
         }
         try {
             $tagIds = array_map(AssetTags\Schema\AssetTagId::fromString(...), $tagIds);
             $collectionIds = array_map(AssetCollections\Schema\AssetCollectionId::fromString(...), $collectionIds);
-        } catch (InstantiationFailed) {
+        } catch (ValidationFailedException) {
             return BadRequestResponse::because('tagIds[] must be IDs of asset tags, collectionIds[] IDs of asset collections');
         }
         $tags = [];

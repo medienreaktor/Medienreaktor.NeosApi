@@ -7,7 +7,6 @@ namespace Neos\Api\Shared\Parameter;
 use Neos\JsonSchema\IntegerSchema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
-use Neos\Schematic\Schematic;
 
 /**
  * How long a page of a list is: ?limit=25, how many items at most
@@ -24,7 +23,8 @@ final readonly class Limit implements ProvidesSchema
 
     public static function fromInteger(int $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public static function default(): self

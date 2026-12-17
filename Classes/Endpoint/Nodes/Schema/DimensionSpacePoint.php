@@ -8,7 +8,6 @@ use Neos\ContentRepository\Core\DimensionSpace;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * A dimension space point in the JSON form of Neos\ContentRepository\Core\DimensionSpace\DimensionSpacePoint
@@ -22,7 +21,8 @@ final readonly class DimensionSpacePoint implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public static function from(DimensionSpace\AbstractDimensionSpacePoint $dimensionSpacePoint): self

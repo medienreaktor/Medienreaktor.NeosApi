@@ -9,7 +9,6 @@ use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
 use Neos\JsonSchema\Support\StringFormat;
 use Neos\Media\Domain\Model;
-use Neos\Schematic\Schematic;
 use Neos\Utility\ObjectAccess;
 
 final readonly class AssetTagId implements ProvidesSchema
@@ -21,7 +20,8 @@ final readonly class AssetTagId implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

@@ -8,7 +8,6 @@ use Neos\ContentRepository\Core\Projection\ContentGraph\Filter\NodeType;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * The node types of filterByNodeType, in the filter string syntax of Neos\ContentRepository\Core\Projection\ContentGraph\Filter\NodeType\NodeTypeCriteria
@@ -22,7 +21,8 @@ final readonly class NodeTypeCriteria implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

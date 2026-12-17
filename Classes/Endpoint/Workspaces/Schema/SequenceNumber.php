@@ -8,7 +8,6 @@ use Neos\EventStore\Model\Event;
 use Neos\JsonSchema\IntegerSchema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
-use Neos\Schematic\Schematic;
 
 final readonly class SequenceNumber implements ProvidesSchema
 {
@@ -19,7 +18,8 @@ final readonly class SequenceNumber implements ProvidesSchema
 
     public static function fromInteger(int $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public function toSequenceNumber(): Event\SequenceNumber

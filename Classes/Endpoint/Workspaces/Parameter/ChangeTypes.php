@@ -8,7 +8,6 @@ use Neos\Api\Endpoint\Workspaces\Schema\Change;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * The kinds of change of filterByChangeType, comma-separated: created, changed, moved, deleted
@@ -24,7 +23,8 @@ final readonly class ChangeTypes implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

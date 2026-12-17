@@ -8,7 +8,6 @@ use Neos\ContentRepository\Core\SharedModel;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
-use Neos\Schematic\Schematic;
 
 /**
  * The node aggregate ids of filterByNodeAggregateId (listNodes, listWorkspaceEvents), comma-separated, at most MAX
@@ -32,7 +31,8 @@ final readonly class NodeAggregateIds implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

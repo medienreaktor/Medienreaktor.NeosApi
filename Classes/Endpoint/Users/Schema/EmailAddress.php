@@ -10,7 +10,6 @@ use Neos\JsonSchema\StringSchema;
 use Neos\JsonSchema\Support\StringFormat;
 use Neos\Party\Domain\Model\ElectronicAddress;
 use Neos\Party\Domain\Model\Person;
-use Neos\Schematic\Schematic;
 
 final readonly class EmailAddress implements ProvidesSchema
 {
@@ -27,7 +26,8 @@ final readonly class EmailAddress implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     /**

@@ -9,7 +9,6 @@ use Neos\JsonSchema\Schema;
 use Neos\JsonSchema\StringSchema;
 use Neos\JsonSchema\Support\StringFormat;
 use Neos\Neos\Domain\Model;
-use Neos\Schematic\Schematic;
 
 final readonly class UserId implements ProvidesSchema
 {
@@ -31,7 +30,8 @@ final readonly class UserId implements ProvidesSchema
 
     public static function fromString(string $value): self
     {
-        return Schematic::instantiate(self::class, $value)->valueOrThrow();
+        self::schema()->validate($value)->throwIfInvalid();
+        return new self($value);
     }
 
     public static function schema(): Schema
