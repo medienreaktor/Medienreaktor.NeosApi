@@ -186,12 +186,13 @@ final readonly class Nodes
             return NotFoundResponse::because(sprintf('There is no root node %s in the workspace %s', NodeTypeNameFactory::NAME_SITES, $workspaceName->value));
         }
 
-        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
-        $searchTerm = $search?->toSearchTerm();
-        $propertyValueCriteria = $filterByProperty?->toPropertyValueCriteria();
-        $ordering = $sort?->toOrdering();
-
-        $filter = ContentGraph\Filter\FindDescendantNodesFilter::create($nodeTypeCriteria, $searchTerm, $propertyValueCriteria, $ordering, Pagination::fromLimitAndOffset($limit->value, $offset->value));
+        $filter = ContentGraph\Filter\FindDescendantNodesFilter::create(
+            nodeTypes: $filterByNodeType?->toNodeTypeCriteria(),
+            searchTerm: $search?->toSearchTerm(),
+            propertyValue: $filterByProperty?->toPropertyValueCriteria(),
+            ordering: $sort?->toOrdering(),
+            pagination: Pagination::fromLimitAndOffset($limit->value, $offset->value),
+        );
         $nodes = $subgraph->findDescendantNodes($sitesNode->aggregateId, $filter);
         $total = $subgraph->countDescendantNodes($sitesNode->aggregateId, ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter));
 
@@ -215,47 +216,41 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The dimension space point to create the node in, its origin, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NodeCreatedResponse|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $parent = $subgraph->findNodeById($newNode->parentNodeAggregateId->toNodeAggregateId());
         if ($parent === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $newNode->parentNodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $newNode->parentNodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         // the content repository doesn't check it, the projection would take the position below the sibling's parent
         if ($newNode->succeedingSiblingNodeAggregateId !== null && $subgraph->findParentNode($newNode->succeedingSiblingNodeAggregateId->toNodeAggregateId())?->aggregateId->equals($parent->aggregateId) !== true) {
             return UnprocessableContentResponse::because(sprintf('The node %s has no child node %s to create the node before', $parent->aggregateId->value, $newNode->succeedingSiblingNodeAggregateId->value));
         }
+
         $nodeTypeName = NodeType\NodeTypeName::fromString($newNode->nodeType->value);
         $nodeType = $contentRepository->getNodeTypeManager()->getNodeType($nodeTypeName);
         if ($nodeType === null) {
             return UnprocessableContentResponse::because(sprintf('There is no node type %s', $nodeTypeName->value));
         }
+
         $values = $newNode->properties;
+
         if ($nodeType->isOfType(NodeTypeNameFactory::NAME_DOCUMENT) && $nodeType->hasProperty('uriPathSegment') && !isset($values['uriPathSegment'])) {
             // as Neos UI's UriPathSegmentNodeCreationHandlerFactory: the title transliterated in the language of the
             // node's origin, else <node type suffix>-<random number>, also for a title with nothing to transliterate
@@ -268,35 +263,42 @@ final readonly class Nodes
             $uriPathSegment = $title !== '' ? Transliterator::urlize($this->transliterationService->transliterate($title, $language)) : '';
             $values['uriPathSegment'] = $uriPathSegment !== '' ? $uriPathSegment : Transliterator::urlize(sprintf('%s-%03d', explode(':', $nodeTypeName->value)[1] ?? '', random_int(0, 999)));
         }
+
         try {
             $propertyValues = $this->propertyValues->toWrite($nodeType, $values);
             $referencesToWrite = $this->propertyValues->referencesToWrite($nodeType, $newNode->references);
-        } catch (InvalidPropertyValue $exception) {
-            return UnprocessableContentResponse::because($exception->getMessage());
+        } catch (InvalidPropertyValue $e) {
+            return UnprocessableContentResponse::because($e->getMessage());
         }
+
         $nodeAggregateId = $newNode->nodeAggregateId?->toNodeAggregateId() ?? SharedModel\Node\NodeAggregateId::create();
+
         try {
             $tetheredIds = NodeAggregateIdsByNodePaths::fromArray($newNode->tetheredDescendantNodeAggregateIds);
-        } catch (\InvalidArgumentException $exception) {
-            return UnprocessableContentResponse::because(sprintf('The tetheredDescendantNodeAggregateIds are invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException $e) {
+            return UnprocessableContentResponse::because(sprintf('The tetheredDescendantNodeAggregateIds are invalid: %s', $e->getMessage()));
         }
+
         // the content repository checks neither the paths nor whether the ids differ
         $unknownPaths = array_diff(array_keys($tetheredIds->getNodeAggregateIds()), array_keys(NodeAggregateIdsByNodePaths::createForNodeType($nodeTypeName, $contentRepository->getNodeTypeManager())->getNodeAggregateIds()));
         if ($unknownPaths !== []) {
             return UnprocessableContentResponse::because(sprintf('The node type %s has no tethered descendant at %s (tetheredDescendantNodeAggregateIds)', $nodeTypeName->value, implode(', ', $unknownPaths)));
         }
+
         $tetheredIdValues = array_map(static fn (SharedModel\Node\NodeAggregateId $id) => $id->value, array_values($tetheredIds->getNodeAggregateIds()));
         if (count(array_unique($tetheredIdValues)) !== count($tetheredIdValues) || in_array($nodeAggregateId->value, $tetheredIdValues, true)) {
             return UnprocessableContentResponse::because('The tetheredDescendantNodeAggregateIds must differ from each other and from the node\'s nodeAggregateId');
         }
+
         // CreateNodeAggregateWithNode doesn't check the references as SetNodeReferences does
-        $referenceProblems = $this->propertyValues->referenceProblems($nodeType, $referencesToWrite, $contentRepository->getContentGraph($workspace), $point, $contentRepository->getNodeTypeManager());
+        $referenceProblems = $this->propertyValues->referenceProblems($nodeType, $referencesToWrite, $contentRepository->getContentGraph($workspaceName->toWorkspaceName()), $point, $contentRepository->getNodeTypeManager());
         if ($referenceProblems !== []) {
             return UnprocessableContentResponse::because(implode('. ', $referenceProblems));
         }
+
         try {
             $contentRepository->handle(CreateNodeAggregateWithNode::create(
-                $workspace,
+                $workspaceName->toWorkspaceName(),
                 $nodeAggregateId,
                 $nodeTypeName,
                 OriginDimensionSpacePoint::fromDimensionSpacePoint($point),
@@ -306,20 +308,23 @@ final readonly class Nodes
                 $referencesToWrite,
             )->withTetheredDescendantNodeAggregateIds($tetheredIds));
         } catch (AccessDenied) {
-            return ForbiddenResponse::because(sprintf('You may not create a node below the node %s in the workspace %s', $parent->aggregateId->value, $workspace->value));
+            return ForbiddenResponse::because(sprintf('You may not create a node below the node %s in the workspace %s', $parent->aggregateId->value, $workspaceName->value));
         } catch (NodeAggregateCurrentlyExists) {
             return ConflictResponse::because($tetheredIds->isEmpty()
                 ? sprintf('There is a node with the aggregate id %s already', $nodeAggregateId->value)
                 : sprintf('There is a node with the aggregate id %s or one of the tetheredDescendantNodeAggregateIds already', $nodeAggregateId->value));
         } catch (NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint) {
             return ConflictResponse::because(sprintf('The node %s isn\'t in the dimension space point %s', $parent->aggregateId->value, $point->toJson()));
-        } catch (NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException | PropertyCannotBeSet $exception) {
-            return UnprocessableContentResponse::because($exception->getMessage());
+        } catch (NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException | PropertyCannotBeSet $e) {
+            return UnprocessableContentResponse::because($e->getMessage());
         }
-        $created = $subgraph->findNodeById($nodeAggregateId);
-        return $created !== null
-            ? NodeCreatedResponse::node(Schema\Node::from($created))
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+
+        $createdNode = $subgraph->findNodeById($nodeAggregateId);
+        if ($createdNode === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
+        }
+
+        return NodeCreatedResponse::node(Schema\Node::from($createdNode));
     }
 
     #[Operation(
@@ -341,43 +346,34 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), e.g. for a trash, false if omitted')]
         bool $includeRemoved = false,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $contentGraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName());
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $contentGraph = $contentRepository->getContentGraph($workspace);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
-            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
             $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
         $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         return Schema\Node::from($node);
     }
 
@@ -398,7 +394,7 @@ final readonly class Nodes
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
-        #[Parameter(in: 'query', description: 'Only child nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        #[Parameter(in: 'query', description: 'Only child nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it.')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only child nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
         ?NodePropertyCriteria $filterByProperty = null,
@@ -415,55 +411,46 @@ final readonly class Nodes
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::fromInteger(0);
         $limit ??= Limit::fromInteger(25);
-        $propertyValueCriteria = $filterByProperty?->toPropertyValueCriteria();
-        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
-        // the parameters' syntax first, a 400 before anything is looked up
+
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $contentGraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName());
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypeCriteria !== null ? array_values(array_filter(
-            [...$nodeTypeCriteria->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypeCriteria->explicitlyDisallowedNodeTypeNames->toStringArray()],
-            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
-        )) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $contentGraph = $contentRepository->getContentGraph($workspace);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
-            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
             $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
         $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
-        $filter = ContentGraph\Filter\FindChildNodesFilter::create($nodeTypeCriteria, $search?->toSearchTerm(), $propertyValueCriteria, $sort?->toOrdering(), Pagination::fromLimitAndOffset($limit->value, $offset->value));
+
+        $filter = ContentGraph\Filter\FindChildNodesFilter::create(
+            nodeTypes: $filterByNodeType?->toNodeTypeCriteria(),
+            searchTerm: $search?->toSearchTerm(),
+            propertyValue: $filterByProperty?->toPropertyValueCriteria(),
+            ordering: $sort?->toOrdering(),
+            pagination: Pagination::fromLimitAndOffset($limit->value, $offset->value),
+        );
+        $nodes = $subgraph->findChildNodes($node->aggregateId, $filter);
         $total = $subgraph->countChildNodes($node->aggregateId, ContentGraph\Filter\CountChildNodesFilter::fromFindChildNodesFilter($filter));
-        return NodeListingResponse::from($subgraph->findChildNodes($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
+
+        return NodeListingResponse::from($nodes, $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
@@ -483,7 +470,7 @@ final readonly class Nodes
         ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
-        #[Parameter(in: 'query', description: 'Only descendant nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        #[Parameter(in: 'query', description: 'Only descendant nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it.')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only descendant nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
         ?NodePropertyCriteria $filterByProperty = null,
@@ -500,62 +487,53 @@ final readonly class Nodes
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::fromInteger(0);
         $limit ??= Limit::fromInteger(25);
-        $propertyValueCriteria = $filterByProperty?->toPropertyValueCriteria();
-        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
-        // the parameters' syntax first, a 400 before anything is looked up
+
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $contentGraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName());
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypeCriteria !== null ? array_values(array_filter(
-            [...$nodeTypeCriteria->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypeCriteria->explicitlyDisallowedNodeTypeNames->toStringArray()],
-            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
-        )) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $contentGraph = $contentRepository->getContentGraph($workspace);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
-            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
             $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
         $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
-        $filter = ContentGraph\Filter\FindDescendantNodesFilter::create($nodeTypeCriteria, $search?->toSearchTerm(), $propertyValueCriteria, $sort?->toOrdering(), Pagination::fromLimitAndOffset($limit->value, $offset->value));
+
+        $filter = ContentGraph\Filter\FindDescendantNodesFilter::create(
+            nodeTypes: $filterByNodeType?->toNodeTypeCriteria(),
+            searchTerm: $search?->toSearchTerm(),
+            propertyValue: $filterByProperty?->toPropertyValueCriteria(),
+            ordering: $sort?->toOrdering(),
+            pagination: Pagination::fromLimitAndOffset($limit->value, $offset->value),
+        );
+        $nodes = $subgraph->findDescendantNodes($node->aggregateId, $filter);
         $total = $subgraph->countDescendantNodes($node->aggregateId, ContentGraph\Filter\CountDescendantNodesFilter::fromFindDescendantNodesFilter($filter));
-        return NodeListingResponse::from($subgraph->findDescendantNodes($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
+
+        return NodeListingResponse::from($nodes, $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
         path: '/cr/{contentRepositoryId}/workspaces/{workspaceName}/nodes/{nodeAggregateId}/ancestors',
         method: 'GET',
         summary: 'List the ancestor nodes of a node',
-        description: 'A page of the nodes above the node in the workspace and dimension space point up to its site node, nearest first (the parent first, the content repository\'s root left out), e.g. for a breadcrumb: the labels of the documents among them, reversed. filterByNodeType narrows them down, offset and limit (25 by default, 100 at most) choose the page, meta.total and links tell about the others. includeRemoved works as in getNode, for each node.',
+        description: 'All nodes above the node in the workspace and dimension space point, nearest first: the parent first, the content repository\'s root node (Neos.Neos:Sites) last. For a breadcrumb, the labels of the documents among them, reversed. filterByNodeType narrows them down, meta.total is their number. includeRemoved works as in getNode, for each node.',
         operationId: 'listNodeAncestors',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_READ],
@@ -565,72 +543,47 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-        ServerRequestInterface $request,
         #[Parameter(in: 'query', description: 'The dimension space point to read the nodes in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
-        #[Parameter(in: 'query', description: 'Only ancestor nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        #[Parameter(in: 'query', description: 'Only ancestor nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it.')]
         ?NodeTypeCriteria $filterByNodeType = null,
-        #[Parameter(in: 'query', description: 'How many items to skip, 0 if omitted')]
-        ?Offset $offset = null,
-        #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
-        ?Limit $limit = null,
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        $offset ??= Offset::fromInteger(0);
-        $limit ??= Limit::fromInteger(25);
-        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $contentGraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName());
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypeCriteria !== null ? array_values(array_filter(
-            [...$nodeTypeCriteria->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypeCriteria->explicitlyDisallowedNodeTypeNames->toStringArray()],
-            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
-        )) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $contentGraph = $contentRepository->getContentGraph($workspace);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
-            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
             $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
         $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
-        // the content repository filters ancestors by node type only, the page is taken from all of them
-        $ancestors = array_values(array_filter(
-            iterator_to_array($subgraph->findAncestorNodes($node->aggregateId, ContentGraph\Filter\FindAncestorNodesFilter::create($nodeTypeCriteria)), false),
-            static fn (ContentGraph\Node $ancestor) => !$ancestor->classification->isRoot(),
-        ));
-        $total = count($ancestors);
-        return NodeListingResponse::from(array_slice($ancestors, $offset->value, $limit->value), $total, ListingLinks::for($request, $offset, $limit, $total));
+
+        $filter = ContentGraph\Filter\FindAncestorNodesFilter::create(
+            nodeTypes: $filterByNodeType?->toNodeTypeCriteria(),
+        );
+        $ancestors = $subgraph->findAncestorNodes($node->aggregateId, $filter);
+
+        return NodeListingResponse::from($ancestors, $ancestors->count(), null);
     }
 
     #[Operation(
@@ -652,7 +605,7 @@ final readonly class Nodes
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'Only the references of this name')]
         ?ReferenceName $filterByName = null,
-        #[Parameter(in: 'query', description: 'Only referenced nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        #[Parameter(in: 'query', description: 'Only referenced nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it.')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only referenced nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
         ?NodePropertyCriteria $filterByProperty = null,
@@ -669,62 +622,47 @@ final readonly class Nodes
     ): NodeReferenceListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::fromInteger(0);
         $limit ??= Limit::fromInteger(25);
-        $propertyValueCriteria = $filterByProperty?->toPropertyValueCriteria();
-        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
-        // the parameters' syntax first, a 400 before anything is looked up
+
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $contentGraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName());
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypeCriteria !== null ? array_values(array_filter(
-            [...$nodeTypeCriteria->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypeCriteria->explicitlyDisallowedNodeTypeNames->toStringArray()],
-            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
-        )) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $contentGraph = $contentRepository->getContentGraph($workspace);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
-            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
             $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
         $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         $filter = ContentGraph\Filter\FindReferencesFilter::create(
-            nodeTypes: $nodeTypeCriteria,
+            nodeTypes: $filterByNodeType?->toNodeTypeCriteria(),
             nodeSearchTerm: $search?->toSearchTerm(),
-            nodePropertyValue: $propertyValueCriteria,
+            nodePropertyValue: $filterByProperty?->toPropertyValueCriteria(),
             referenceName: $filterByName?->toReferenceName(),
             ordering: $sort?->toOrdering(),
             pagination: Pagination::fromLimitAndOffset($limit->value, $offset->value),
         );
+        $references = $subgraph->findReferences($node->aggregateId, $filter);
         $total = $subgraph->countReferences($node->aggregateId, ContentGraph\Filter\CountReferencesFilter::fromFindReferencesFilter($filter));
-        return NodeReferenceListingResponse::from($subgraph->findReferences($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
+
+        return NodeReferenceListingResponse::from($references, $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
@@ -746,7 +684,7 @@ final readonly class Nodes
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
         #[Parameter(in: 'query', description: 'Only the references of this name')]
         ?ReferenceName $filterByName = null,
-        #[Parameter(in: 'query', description: 'Only referencing nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it. Unknown node types are a 400')]
+        #[Parameter(in: 'query', description: 'Only referencing nodes of these node types or ones inheriting from them, comma-separated, a ! in front excludes a type and the ones inheriting from it.')]
         ?NodeTypeCriteria $filterByNodeType = null,
         #[Parameter(in: 'query', description: 'Only referencing nodes whose properties match, in the content repository\'s syntax, e.g. title *= \'Neos\' AND NOT (hideInMenu = true)')]
         ?NodePropertyCriteria $filterByProperty = null,
@@ -763,62 +701,47 @@ final readonly class Nodes
     ): NodeReferenceListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
         $offset ??= Offset::fromInteger(0);
         $limit ??= Limit::fromInteger(25);
-        $propertyValueCriteria = $filterByProperty?->toPropertyValueCriteria();
-        $nodeTypeCriteria = $filterByNodeType?->toNodeTypeCriteria();
-        // the parameters' syntax first, a 400 before anything is looked up
+
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $contentGraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName());
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $nodeTypeManager = $contentRepository->getNodeTypeManager();
-        $unknownNodeTypes = $nodeTypeCriteria !== null ? array_values(array_filter(
-            [...$nodeTypeCriteria->explicitlyAllowedNodeTypeNames->toStringArray(), ...$nodeTypeCriteria->explicitlyDisallowedNodeTypeNames->toStringArray()],
-            static fn (string $nodeTypeName) => !$nodeTypeManager->hasNodeType($nodeTypeName),
-        )) : [];
-        if ($unknownNodeTypes !== []) {
-            return BadRequestResponse::because(sprintf('There is no node type %s', implode(', ', $unknownNodeTypes)));
-        }
-        if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $contentGraph = $contentRepository->getContentGraph($workspace);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $visibilityConstraints = $this->contentRepositoryAuthorizationService->getVisibilityConstraints($contentRepository->id, $this->securityContext->getRoles());
         if ($includeRemoved) {
-            // soft removed nodes as well, Neos never shows them: the account's node privileges still apply
             $visibilityConstraints = VisibilityConstraints::excludeSubtreeTags($visibilityConstraints->excludedSubtreeTags->without(NeosSubtreeTag::removed()));
         }
         $subgraph = $contentGraph->getSubgraph($point, $visibilityConstraints);
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspace->value, $point->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         $filter = ContentGraph\Filter\FindBackReferencesFilter::create(
-            nodeTypes: $nodeTypeCriteria,
+            nodeTypes: $filterByNodeType?->toNodeTypeCriteria(),
             nodeSearchTerm: $search?->toSearchTerm(),
-            nodePropertyValue: $propertyValueCriteria,
+            nodePropertyValue: $filterByProperty?->toPropertyValueCriteria(),
             referenceName: $filterByName?->toReferenceName(),
             ordering: $sort?->toOrdering(),
             pagination: Pagination::fromLimitAndOffset($limit->value, $offset->value),
         );
+        $references = $subgraph->findBackReferences($node->aggregateId, $filter);
         $total = $subgraph->countBackReferences($node->aggregateId, ContentGraph\Filter\CountBackReferencesFilter::fromFindBackReferencesFilter($filter));
-        return NodeReferenceListingResponse::from($subgraph->findBackReferences($node->aggregateId, $filter), $total, ListingLinks::for($request, $offset, $limit, $total));
+
+        return NodeReferenceListingResponse::from($references, $total, ListingLinks::for($request, $offset, $limit, $total));
     }
 
     #[Operation(
@@ -840,68 +763,65 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         $nodeType = $contentRepository->getNodeTypeManager()->getNodeType($node->nodeTypeName);
         if ($nodeType === null) {
             return UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
         }
+
         // NodePropertiesUpdate only validated the body, a map schematic can't build
         /** @var array<string, mixed> $values */
         $values = json_decode((string)$request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+
         try {
             $propertyValues = $this->propertyValues->toWrite($nodeType, $values);
-        } catch (InvalidPropertyValue $exception) {
-            return UnprocessableContentResponse::because($exception->getMessage());
+        } catch (InvalidPropertyValue $e) {
+            return UnprocessableContentResponse::because($e->getMessage());
         }
+
         // the content repository rejects a command without changes
         if ($values !== []) {
             try {
                 // in the requested point, not the node's origin: the content repository decides whether it may be changed there
-                $contentRepository->handle(SetNodeProperties::create($workspace, $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $propertyValues));
+                $contentRepository->handle(SetNodeProperties::create($workspaceName->toWorkspaceName(), $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $propertyValues));
             } catch (AccessDenied) {
-                return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
+                return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspaceName->value));
             } catch (DimensionSpacePointIsNotYetOccupied) {
                 // the node only shines through in the requested point, Neos' UI creates the variant silently
                 return ConflictResponse::because(sprintf('The node is shown in the dimension space point %s with the content of %s, create a variant in %1$s first', $point->toJson(), $node->originDimensionSpacePoint->toJson()));
-            } catch (PropertyCannotBeSet $exception) {
+            } catch (PropertyCannotBeSet $e) {
                 // PropertyValues checks the same, in case they disagree
-                return UnprocessableContentResponse::because($exception->getMessage());
+                return UnprocessableContentResponse::because($e->getMessage());
             }
         }
-        $changed = $subgraph->findNodeById($node->aggregateId);
-        return $changed !== null
-            ? Schema\Node::from($changed)
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
+
+        $changedNode = $subgraph->findNodeById($node->aggregateId);
+        if ($changedNode === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspaceName->value, $point->toJson()));
+        }
+
+        return Schema\Node::from($changedNode);
     }
 
     #[Operation(
@@ -922,75 +842,72 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         $nodeType = $contentRepository->getNodeTypeManager()->getNodeType($node->nodeTypeName);
         if ($nodeType === null) {
             return UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
         }
+
         if (!$nodeType->isOfType(NodeTypeNameFactory::NAME_DOCUMENT) || !$nodeType->hasProperty('uriPathSegment')) {
             return UnprocessableContentResponse::because(sprintf('The node %s is no document with a uriPathSegment property', $node->aggregateId->value));
         }
-        // as the Neos backend's "sync" button does: from the text, else the node's label, in the language of its origin;
-        // a blank text counts as none
+
         try {
             $uriPathSegment = $this->nodeUriPathSegmentGenerator->generateUriPathSegment($node, trim($source->text ?? '') !== '' ? $source->text : null);
         } catch (InvalidLocaleIdentifierException) {
             return UnprocessableContentResponse::because(sprintf('The language of the dimension space point %s is no locale to transliterate in', $node->originDimensionSpacePoint->toJson()));
         }
+
         if ($uriPathSegment === '') {
             return UnprocessableContentResponse::because(sprintf('There is nothing to generate the uriPathSegment of the node %s from', $node->aggregateId->value));
         }
+
         try {
             $propertyValues = $this->propertyValues->toWrite($nodeType, ['uriPathSegment' => $uriPathSegment]);
-        } catch (InvalidPropertyValue $exception) {
-            return UnprocessableContentResponse::because($exception->getMessage());
+        } catch (InvalidPropertyValue $e) {
+            return UnprocessableContentResponse::because($e->getMessage());
         }
+
         try {
             // in the requested point, not the node's origin: the content repository decides whether it may be changed there
-            $contentRepository->handle(SetNodeProperties::create($workspace, $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $propertyValues));
+            $contentRepository->handle(SetNodeProperties::create($workspaceName->toWorkspaceName(), $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $propertyValues));
         } catch (AccessDenied) {
-            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
+            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspaceName->value));
         } catch (DimensionSpacePointIsNotYetOccupied) {
             // the node only shines through in the requested point, Neos' UI creates the variant silently
             return ConflictResponse::because(sprintf('The node is shown in the dimension space point %s with the content of %s, create a variant in %1$s first', $point->toJson(), $node->originDimensionSpacePoint->toJson()));
-        } catch (PropertyCannotBeSet $exception) {
+        } catch (PropertyCannotBeSet $e) {
             // PropertyValues checks the same, in case they disagree
-            return UnprocessableContentResponse::because($exception->getMessage());
+            return UnprocessableContentResponse::because($e->getMessage());
         }
-        $changed = $subgraph->findNodeById($node->aggregateId);
-        return $changed !== null
-            ? Schema\Node::from($changed)
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
+
+        $changedNode = $subgraph->findNodeById($node->aggregateId);
+        if ($changedNode === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspaceName->value, $point->toJson()));
+        }
+
+        return Schema\Node::from($changedNode);
     }
 
     #[Operation(
@@ -1012,51 +929,43 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The text to generate it from, e.g. a title not saved yet. If omitted or blank, the node\'s label (usually its title)')]
         ?string $text = null,
     ): Schema\UriPathSegment|NotFoundResponse|BadRequestResponse|UnprocessableContentResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         $nodeType = $contentRepository->getNodeTypeManager()->getNodeType($node->nodeTypeName);
         if ($nodeType === null) {
             return UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
         }
+
         if (!$nodeType->isOfType(NodeTypeNameFactory::NAME_DOCUMENT) || !$nodeType->hasProperty('uriPathSegment')) {
             return UnprocessableContentResponse::because(sprintf('The node %s is no document with a uriPathSegment property', $node->aggregateId->value));
         }
-        // as the Neos backend's "sync" button does: from the text, else the node's label, in the language of its origin;
-        // a blank text counts as none
+
         try {
             $uriPathSegment = $this->nodeUriPathSegmentGenerator->generateUriPathSegment($node, trim($text ?? '') !== '' ? $text : null);
         } catch (InvalidLocaleIdentifierException) {
             return UnprocessableContentResponse::because(sprintf('The language of the dimension space point %s is no locale to transliterate in', $node->originDimensionSpacePoint->toJson()));
         }
+
         return $uriPathSegment !== ''
             ? Schema\UriPathSegment::fromString($uriPathSegment)
             : UnprocessableContentResponse::because(sprintf('There is nothing to generate the uriPathSegment of the node %s from', $node->aggregateId->value));
@@ -1081,67 +990,64 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The dimension space point to change the node in, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         $nodeType = $contentRepository->getNodeTypeManager()->getNodeType($node->nodeTypeName);
         if ($nodeType === null) {
             return UnprocessableContentResponse::because(sprintf('The node type %s of the node doesn\'t exist anymore', $node->nodeTypeName->value));
         }
+
         // NodeReferencesUpdate only validated the body, a map schematic can't build
         /** @var array<string, mixed> $values */
         $values = json_decode((string)$request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+
         try {
             $referencesToWrite = $this->propertyValues->referencesToWrite($nodeType, $values);
-        } catch (InvalidPropertyValue $exception) {
-            return UnprocessableContentResponse::because($exception->getMessage());
+        } catch (InvalidPropertyValue $e) {
+            return UnprocessableContentResponse::because($e->getMessage());
         }
+
         // the content repository rejects a command without changes
         if ($values !== []) {
             try {
                 // in the requested point, as updateProperties: the content repository decides whether it may be changed there
-                $contentRepository->handle(SetNodeReferences::create($workspace, $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $referencesToWrite));
+                $contentRepository->handle(SetNodeReferences::create($workspaceName->toWorkspaceName(), $node->aggregateId, OriginDimensionSpacePoint::fromDimensionSpacePoint($point), $referencesToWrite));
             } catch (AccessDenied) {
-                return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
+                return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspaceName->value));
             } catch (DimensionSpacePointIsNotYetOccupied) {
                 // the node only shines through in the requested point, Neos' UI creates the variant silently
                 return ConflictResponse::because(sprintf('The node is shown in the dimension space point %s with the content of %s, create a variant in %1$s first', $point->toJson(), $node->originDimensionSpacePoint->toJson()));
-            } catch (ReferenceCannotBeSet | NodeAggregateCurrentlyDoesNotExist | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint | NodeAggregateIsRoot $exception) {
-                return UnprocessableContentResponse::because($exception->getMessage());
+            } catch (ReferenceCannotBeSet | NodeAggregateCurrentlyDoesNotExist | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint | NodeAggregateIsRoot $e) {
+                return UnprocessableContentResponse::because($e->getMessage());
             }
         }
-        $changed = $subgraph->findNodeById($node->aggregateId);
-        return $changed !== null
-            ? Schema\Node::from($changed)
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
+
+        $changedNode = $subgraph->findNodeById($node->aggregateId);
+        if ($changedNode === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspaceName->value, $point->toJson()));
+        }
+
+        return Schema\Node::from($changedNode);
     }
 
     #[Operation(
@@ -1160,54 +1066,46 @@ final readonly class Nodes
         Schema\NodeAggregateId $nodeAggregateId,
         #[Parameter(in: 'query', description: 'The dimension space point to delete the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
-    ): NotFoundResponse|BadRequestResponse|ForbiddenResponse|UnprocessableContentResponse|null|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
+    ): NotFoundResponse|BadRequestResponse|ForbiddenResponse|UnprocessableContentResponse|ServerErrorResponse|null {
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         try {
             // Neos soft removes, never RemoveNodeAggregate in a workspace, see NeosSubtreeTag::removed()
             $contentRepository->handle(TagSubtree::create(
-                $workspace,
+                $workspaceName->toWorkspaceName(),
                 $node->aggregateId,
                 $point,
                 NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS,
                 NeosSubtreeTag::removed(),
             ));
         } catch (AccessDenied) {
-            return ForbiddenResponse::because(sprintf('You may not delete the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
+            return ForbiddenResponse::because(sprintf('You may not delete the node %s in the workspace %s', $node->aggregateId->value, $workspaceName->value));
         } catch (NodeAggregateIsTethered) {
             return UnprocessableContentResponse::because(sprintf('The node %s is tethered to its parent, it can only be deleted with it', $node->aggregateId->value));
         } catch (NodeAggregateIsRoot) {
             return UnprocessableContentResponse::because(sprintf('The node %s is a root node, which can\'t be deleted', $node->aggregateId->value));
         }
+
         return null;
     }
 
@@ -1229,53 +1127,48 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The dimension space point to tag the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|UnprocessableContentResponse|ServerErrorResponse {
-        if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
-            return UnprocessableContentResponse::because('Nodes can\'t be tagged removed, deleteNode removes them');
-        }
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
+        if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
+            return UnprocessableContentResponse::because('Nodes can\'t be tagged removed, deleteNode removes them');
+        }
+
         try {
-            $contentRepository->handle(TagSubtree::create($workspace, $node->aggregateId, $point, NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, $tag->toSubtreeTag()));
+            $contentRepository->handle(TagSubtree::create($workspaceName->toWorkspaceName(), $node->aggregateId, $point, NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, $tag->toSubtreeTag()));
         } catch (AccessDenied) {
-            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
+            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspaceName->value));
         } catch (SubtreeIsAlreadyTagged) {
             // idempotent, as for asset tags
         } catch (NodeAggregateIsTethered) {
             return UnprocessableContentResponse::because(sprintf('The node %s is tethered to its parent, it can\'t be tagged %s', $node->aggregateId->value, $tag->value));
         }
-        $changed = $subgraph->findNodeById($node->aggregateId);
-        return $changed !== null
-            ? Schema\Node::from($changed)
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
+
+        $changedNode = $subgraph->findNodeById($node->aggregateId);
+        if ($changedNode === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspaceName->value, $point->toJson()));
+        }
+
+        return Schema\Node::from($changedNode);
     }
 
     #[Operation(
@@ -1296,52 +1189,47 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The dimension space point to untag the node in (and the points that fall back to it), as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|UnprocessableContentResponse|ServerErrorResponse {
+        try {
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
+        }
+
+        try {
+            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
+        } catch (InvalidConfigurationException) {
+            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
+        }
+
+        $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
+        if ($node === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
+        }
+
         // removed nodes aren't found, restoring them is up to restore()
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
             return UnprocessableContentResponse::because('removed can\'t be untagged, restoreNode restores removed nodes');
         }
-        // the parameters' syntax first, a 400 before anything is looked up
+
         try {
-            $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
-        }
-        try {
-            $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
-        } catch (InvalidConfigurationException) {
-            return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
-        }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
-        $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
-        if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
-        }
-        try {
-            $contentRepository->handle(UntagSubtree::create($workspace, $node->aggregateId, $point, NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, $tag->toSubtreeTag()));
+            $contentRepository->handle(UntagSubtree::create($workspaceName->toWorkspaceName(), $node->aggregateId, $point, NodeVariantSelectionStrategy::STRATEGY_ALL_SPECIALIZATIONS, $tag->toSubtreeTag()));
         } catch (AccessDenied) {
-            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
+            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspaceName->value));
         } catch (SubtreeIsNotTagged) {
             return NotFoundResponse::because(sprintf('The node %s isn\'t tagged %s itself', $node->aggregateId->value, $tag->value));
         }
-        $changed = $subgraph->findNodeById($node->aggregateId);
-        return $changed !== null
-            ? Schema\Node::from($changed)
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
+
+        $changedNode = $subgraph->findNodeById($node->aggregateId);
+        if ($changedNode === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspaceName->value, $point->toJson()));
+        }
+
+        return Schema\Node::from($changedNode);
     }
 
     #[Operation(
@@ -1359,43 +1247,44 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
     ): NotFoundResponse|ForbiddenResponse|ConflictResponse|ServerErrorResponse|null {
+        // removed nodes aren't in any subgraph, they are found in the content graph, as in Neos' RestoreController
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $contentGraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName());
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $workspace = $workspaceName->toWorkspaceName();
-        // removed nodes aren't in any subgraph, they are found in the content graph, as in Neos' RestoreController
-        try {
-            $contentGraph = $contentRepository->getContentGraph($workspace);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
-        $id = $nodeAggregateId->toNodeAggregateId();
-        $nodeAggregate = $contentGraph->findNodeAggregateById($id);
+
+        $nodeAggregate = $contentGraph->findNodeAggregateById($nodeAggregateId->toNodeAggregateId());
+
         // the account must be able to read one of its nodes, checked as the content repository's auth provider does
         $readable = false;
         foreach ($nodeAggregate?->getNodes() ?? [] as $removedNode) {
             $readable = $readable || $this->contentRepositoryAuthorizationService->getNodePermissions($removedNode, $this->securityContext->getRoles())->read;
         }
         if ($nodeAggregate === null || !$readable) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s', $id->value, $workspace->value));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s', $nodeAggregateId->value, $workspaceName->value));
         }
+
         if (!$this->nodeRestoration->isRemoved($nodeAggregate)) {
-            return ConflictResponse::because(sprintf('The node %s isn\'t deleted itself in the workspace %s', $id->value, $workspace->value));
+            return ConflictResponse::because(sprintf('The node %s isn\'t deleted itself in the workspace %s', $nodeAggregateId->value, $workspaceName->value));
         }
-        if ($contentRepository->findWorkspaceByName($workspace)?->status !== SharedModel\Workspace\WorkspaceStatus::UP_TO_DATE) {
-            return ConflictResponse::because(sprintf('The workspace %s is outdated, rebase it first', $workspace->value));
+
+        if ($contentRepository->findWorkspaceByName($workspaceName->toWorkspaceName())?->status !== SharedModel\Workspace\WorkspaceStatus::UP_TO_DATE) {
+            return ConflictResponse::because(sprintf('The workspace %s is outdated, rebase it first', $workspaceName->value));
         }
+
         try {
             $this->nodeRestoration->restore($contentRepository, $contentGraph, $nodeAggregate);
         } catch (AccessDenied) {
             // no node to send() for, removed nodes aren't in any subgraph
-            return ForbiddenResponse::because(sprintf('You may not restore the node %s in the workspace %s', $id->value, $workspace->value));
+            return ForbiddenResponse::because(sprintf('You may not restore the node %s in the workspace %s', $nodeAggregateId->value, $workspaceName->value));
         }
+
         return null;
     }
 
@@ -1417,63 +1306,59 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, the change is to all of them, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): Schema\Node|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         $nodeTypeName = NodeType\NodeTypeName::fromString($change->nodeType->value);
         if ($contentRepository->getNodeTypeManager()->getNodeType($nodeTypeName) === null) {
             return UnprocessableContentResponse::because(sprintf('There is no node type %s', $nodeTypeName->value));
         }
+
         if ($nodeTypeName->equals($node->nodeTypeName)) {
             return Schema\Node::from($node);
         }
+
         try {
             // as Neos UI, which soft removes the child nodes the new node type doesn't allow, see NeosSubtreeTag::removed()
             $contentRepository->handle(ChangeNodeAggregateType::create(
-                $workspace,
+                $workspaceName->toWorkspaceName(),
                 $node->aggregateId,
                 $nodeTypeName,
                 new NodeAggregateTypeChangeChildConstraintConflictResolutionMarkWithTagStrategy(NeosSubtreeTag::removed()),
             ));
         } catch (AccessDenied) {
-            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
-        } catch (NodeAggregateIsUntethered $exception) {
-            return ConflictResponse::because($exception->getMessage());
-        } catch (NodeAggregateIsRoot | NodeAggregateIsTethered | NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException $exception) {
-            return UnprocessableContentResponse::because($exception->getMessage());
+            return ForbiddenResponse::because(sprintf('You may not change the node %s in the workspace %s', $node->aggregateId->value, $workspaceName->value));
+        } catch (NodeAggregateIsUntethered $e) {
+            return ConflictResponse::because($e->getMessage());
+        } catch (NodeAggregateIsRoot | NodeAggregateIsTethered | NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException $e) {
+            return UnprocessableContentResponse::because($e->getMessage());
         }
-        $changed = $subgraph->findNodeById($node->aggregateId);
-        return $changed !== null
-            ? Schema\Node::from($changed)
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
+
+        $changedNode = $subgraph->findNodeById($node->aggregateId);
+        if ($changedNode === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspaceName->value, $point->toJson()));
+        }
+
+        return Schema\Node::from($changedNode);
     }
 
     #[Operation(
@@ -1497,51 +1382,45 @@ final readonly class Nodes
         if ($target->parentNodeAggregateId === null && $target->succeedingSiblingNodeAggregateId === null) {
             return BadRequestResponse::because('Give parentNodeAggregateId or succeedingSiblingNodeAggregateId, or both');
         }
-        // the parameters' syntax first, a 400 before anything is looked up
+
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         if ($target->succeedingSiblingNodeAggregateId?->value === $node->aggregateId->value) {
             return UnprocessableContentResponse::because('A node can\'t be moved before itself');
         }
+
         $sibling = null;
         if ($target->succeedingSiblingNodeAggregateId !== null) {
             $sibling = $subgraph->findNodeById($target->succeedingSiblingNodeAggregateId->toNodeAggregateId());
             if ($sibling === null) {
-                return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $target->succeedingSiblingNodeAggregateId->value, $workspace->value, $point->toJson()));
+                return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $target->succeedingSiblingNodeAggregateId->value, $workspaceName->value, $point->toJson()));
             }
         }
+
         if ($target->parentNodeAggregateId !== null) {
             $parent = $subgraph->findNodeById($target->parentNodeAggregateId->toNodeAggregateId());
             if ($parent === null) {
-                return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $target->parentNodeAggregateId->value, $workspace->value, $point->toJson()));
+                return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $target->parentNodeAggregateId->value, $workspaceName->value, $point->toJson()));
             }
         } elseif ($sibling !== null) {
             $parent = $subgraph->findParentNode($sibling->aggregateId);
@@ -1552,19 +1431,23 @@ final readonly class Nodes
             // ruled out above, the body names a parent or a sibling
             return BadRequestResponse::because('Give parentNodeAggregateId or succeedingSiblingNodeAggregateId, or both');
         }
+
         try {
             $contentRepository->handle($this->nodeMoveCommand->create($node, $parent, $sibling));
         } catch (AccessDenied) {
-            return ForbiddenResponse::because(sprintf('You may not move the node %s in the workspace %s', $node->aggregateId->value, $workspace->value));
-        } catch (NodeAggregateDoesCurrentlyNotCoverDimensionSpacePointSet | NodeNameIsAlreadyCovered $exception) {
-            return ConflictResponse::because($exception->getMessage());
-        } catch (NodeAggregateIsRoot | NodeAggregateIsTethered | NodeConstraintException | NodeAggregateIsDescendant | NodeAggregateIsNoChild | NodeAggregateIsNoSibling $exception) {
-            return UnprocessableContentResponse::because($exception->getMessage());
+            return ForbiddenResponse::because(sprintf('You may not move the node %s in the workspace %s', $node->aggregateId->value, $workspaceName->value));
+        } catch (NodeAggregateDoesCurrentlyNotCoverDimensionSpacePointSet | NodeNameIsAlreadyCovered $e) {
+            return ConflictResponse::because($e->getMessage());
+        } catch (NodeAggregateIsRoot | NodeAggregateIsTethered | NodeConstraintException | NodeAggregateIsDescendant | NodeAggregateIsNoChild | NodeAggregateIsNoSibling $e) {
+            return UnprocessableContentResponse::because($e->getMessage());
         }
-        $changed = $subgraph->findNodeById($node->aggregateId);
-        return $changed !== null
-            ? Schema\Node::from($changed)
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $point->toJson()));
+
+        $changedNode = $subgraph->findNodeById($node->aggregateId);
+        if ($changedNode === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspaceName->value, $point->toJson()));
+        }
+
+        return Schema\Node::from($changedNode);
     }
 
     #[Operation(
@@ -1581,29 +1464,27 @@ final readonly class Nodes
         ContentRepositories\Schema\ContentRepositoryId $contentRepositoryId,
         Workspaces\Schema\WorkspaceName $workspaceName,
         Schema\NodeAggregateId $nodeAggregateId,
-    ): NodeVariantListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
+    ): NodeVariantListingResponse|NotFoundResponse|ServerErrorResponse {
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $contentGraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName());
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $contentGraph = $contentRepository->getContentGraph($workspace);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
-        $id = $nodeAggregateId->toNodeAggregateId();
-        $nodeAggregate = $contentGraph->findNodeAggregateById($id);
+
+        $nodeAggregate = $contentGraph->findNodeAggregateById($nodeAggregateId->toNodeAggregateId());
+
         // in the order of the content dimensions (the aggregate's points have none), each point read as the account
         // sees it: the covered ones it sees the node in, the variants the ones of them the node has its own content in
         $variants = [];
         $covered = [];
+
         foreach ($nodeAggregate !== null ? $contentRepository->getVariationGraph()->getDimensionSpacePoints() : [] as $point) {
-            $variant = $nodeAggregate->coversDimensionSpacePoint($point) ? $contentRepository->getContentSubgraph($workspace, $point)->findNodeById($id) : null;
+            $variant = $nodeAggregate->coversDimensionSpacePoint($point) ? $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point)->findNodeById($nodeAggregateId->toNodeAggregateId()) : null;
             if ($variant === null) {
                 continue;
             }
@@ -1612,9 +1493,11 @@ final readonly class Nodes
                 $variants[] = $variant;
             }
         }
+
         if ($variants === []) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s', $nodeAggregateId->value, $workspace->value));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s', $nodeAggregateId->value, $workspaceName->value));
         }
+
         return NodeVariantListingResponse::from($variants, $covered);
     }
 
@@ -1636,65 +1519,63 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NodeCreatedResponse|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         // the body's point is no query parameter, so its errors are 422s, not the 400s of dimensionSpacePoint
         try {
             $targetPoint = $variant->dimensionSpacePoint->toDimensionSpacePoint();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return UnprocessableContentResponse::because(sprintf('The dimensionSpacePoint of the body is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return UnprocessableContentResponse::because(sprintf('The dimensionSpacePoint of the body is invalid: %s', $e->getMessage()));
         }
+
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($targetPoint)) {
             return UnprocessableContentResponse::because(sprintf('There is no dimension space point %s (the dimensionSpacePoint of the body) in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $targetPoint->toJson(), $node->contentRepositoryId->value));
         }
+
         // with the visibility the node was read with
-        $target = $contentRepository->getContentGraph($workspace)->getSubgraph($targetPoint, $node->visibilityConstraints);
+        $targetSubgraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName())->getSubgraph($targetPoint, $node->visibilityConstraints);
         $varied = $this->nodeVariation->nodeToVary($node);
+
         if ($this->nodeVariation->hasVariantIn($varied, OriginDimensionSpacePoint::fromDimensionSpacePoint($targetPoint))) {
             return ConflictResponse::because(sprintf('The node %s has a variant in the dimension space point %s already', $varied->aggregateId->value, $targetPoint->toJson()));
         }
+
         try {
-            $this->nodeVariation->vary($varied, $target, $variant->copyContent === true);
+            $this->nodeVariation->vary($varied, $targetSubgraph, $variant->copyContent === true);
         } catch (AccessDenied) {
-            return ForbiddenResponse::because(sprintf('You may not create variants of the node %s in the workspace %s', $varied->aggregateId->value, $workspace->value));
-        } catch (DimensionSpacePointIsAlreadyOccupied | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint $exception) {
-            return ConflictResponse::because($exception->getMessage());
-        } catch (NodeAggregateIsRoot | NodeAggregateIsTethered $exception) {
-            return UnprocessableContentResponse::because($exception->getMessage());
+            return ForbiddenResponse::because(sprintf('You may not create variants of the node %s in the workspace %s', $varied->aggregateId->value, $workspaceName->value));
+        } catch (DimensionSpacePointIsAlreadyOccupied | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint $e) {
+            return ConflictResponse::because($e->getMessage());
+        } catch (NodeAggregateIsRoot | NodeAggregateIsTethered $e) {
+            return UnprocessableContentResponse::because($e->getMessage());
         }
-        $created = $target->findNodeById($node->aggregateId);
-        return $created !== null
-            ? NodeCreatedResponse::variant(Schema\Node::from($created))
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspace->value, $targetPoint->toJson()));
+
+        $createdNode = $targetSubgraph->findNodeById($node->aggregateId);
+        if ($createdNode === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $node->aggregateId->value, $workspaceName->value, $targetPoint->toJson()));
+        }
+
+        return NodeCreatedResponse::variant(Schema\Node::from($createdNode));
     }
 
     #[Operation(
@@ -1715,62 +1596,59 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'The dimension space point to read the node in, whose content is copied, as JSON, e.g. {"language":"en_US"}, the point without dimensions if omitted, for a content repository without dimensions')]
         ?Schema\DimensionSpacePoint $dimensionSpacePoint = null,
     ): NodeCreatedResponse|NotFoundResponse|BadRequestResponse|ForbiddenResponse|ConflictResponse|UnprocessableContentResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
         try {
             $point = $dimensionSpacePoint?->toDimensionSpacePoint() ?? DimensionSpacePoint::createWithoutDimensions();
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $e->getMessage()));
         }
+
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
-        } catch (ContentRepositoryNotFoundException) {
-            return NotFoundResponse::because(sprintf('There is no content repository with the ID %s', $contentRepositoryId->value));
+            $subgraph = $contentRepository->getContentSubgraph($workspaceName->toWorkspaceName(), $point);
+        } catch (ContentRepositoryNotFoundException $e) {
+            return NotFoundResponse::because($e->getMessage());
+        } catch (WorkspaceDoesNotExist | AccessDenied) {
+            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         } catch (InvalidConfigurationException) {
             return ServerErrorResponse::because(sprintf('The content repository %s can\'t be built, its configuration is invalid', $contentRepositoryId->value));
         }
-        $points = $contentRepository->getVariationGraph()->getDimensionSpacePoints();
-        if (!$points->contains($point)) {
-            return BadRequestResponse::because($point->coordinates === []
-                // omitted: the point without dimensions
-                ? sprintf('The content repository %s has dimensions, give dimensionSpacePoint, GET /cr/%1$s lists them and their values', $contentRepository->id->value)
-                : sprintf('There is no dimension space point %s in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $point->toJson(), $contentRepository->id->value));
-        }
-        $workspace = $workspaceName->toWorkspaceName();
-        try {
-            $subgraph = $contentRepository->getContentSubgraph($workspace, $point);
-        } catch (WorkspaceDoesNotExist | AccessDenied) {
-            // the same 404 for a workspace the account may not read, so workspaces can't be probed
-            return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspace->value, $contentRepository->id->value));
-        }
+
         $node = $subgraph->findNodeById($nodeAggregateId->toNodeAggregateId());
         if ($node === null) {
-            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $subgraph->getWorkspaceName()->value, $subgraph->getDimensionSpacePoint()->toJson()));
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $nodeAggregateId->value, $workspaceName->value, $point->toJson()));
         }
+
         // the body's point is no query parameter, so its errors are 422s, as for createNodeVariant
         try {
             $targetPoint = $target->targetDimensionSpacePoint?->toDimensionSpacePoint() ?? $node->dimensionSpacePoint;
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return UnprocessableContentResponse::because(sprintf('The targetDimensionSpacePoint of the body is invalid: %s', $exception->getMessage()));
+        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $e) {
+            return UnprocessableContentResponse::because(sprintf('The targetDimensionSpacePoint of the body is invalid: %s', $e->getMessage()));
         }
+
         if (!$contentRepository->getVariationGraph()->getDimensionSpacePoints()->contains($targetPoint)) {
             return UnprocessableContentResponse::because(sprintf('There is no dimension space point %s (the targetDimensionSpacePoint of the body) in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $targetPoint->toJson(), $node->contentRepositoryId->value));
         }
+
         // with the visibility the node was read with
-        $targetSubgraph = $contentRepository->getContentGraph($workspace)->getSubgraph($targetPoint, $node->visibilityConstraints);
+        $targetSubgraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName())->getSubgraph($targetPoint, $node->visibilityConstraints);
         $parent = $targetSubgraph->findNodeById($target->parentNodeAggregateId->toNodeAggregateId());
         if ($parent === null) {
             return UnprocessableContentResponse::because(sprintf('There is no node %s (the parentNodeAggregateId of the body) in the workspace %s and the dimension space point %s', $target->parentNodeAggregateId->value, $node->workspaceName->value, $targetPoint->toJson()));
         }
+
         $siblingId = $target->succeedingSiblingNodeAggregateId?->toNodeAggregateId();
+
         // the content repository doesn't check it, as for createNode
         if ($siblingId !== null && $targetSubgraph->findParentNode($siblingId)?->aggregateId->equals($parent->aggregateId) !== true) {
             return UnprocessableContentResponse::because(sprintf('The node %s has no child node %s to put the copy before', $parent->aggregateId->value, $siblingId->value));
         }
+
         $copyId = SharedModel\Node\NodeAggregateId::create();
+
         try {
             $this->nodeDuplicationService->copyNodesRecursively(
                 $contentRepository->id,
-                $workspace,
+                $workspaceName->toWorkspaceName(),
                 $point,
                 $node->aggregateId,
                 OriginDimensionSpacePoint::fromDimensionSpacePoint($targetPoint),
@@ -1780,15 +1658,18 @@ final readonly class Nodes
                 NodeAggregateIdMapping::fromArray([$node->aggregateId->value => $copyId]),
             );
         } catch (AccessDenied) {
-            return ForbiddenResponse::because(sprintf('You may not copy the node %s below the node %s in the workspace %s', $node->aggregateId->value, $parent->aggregateId->value, $workspace->value));
-        } catch (NodeAggregateCurrentlyExists | NodeNameIsAlreadyCovered | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint | DimensionSpacePointIsNotYetOccupied | TetheredNodesCannotBePartiallyCopied $exception) {
-            return ConflictResponse::because($exception->getMessage());
-        } catch (NodeAggregateCurrentlyDoesNotExist | NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException | PropertyCannotBeSet | ReferenceCannotBeSet $exception) {
-            return UnprocessableContentResponse::because($exception->getMessage());
+            return ForbiddenResponse::because(sprintf('You may not copy the node %s below the node %s in the workspace %s', $node->aggregateId->value, $parent->aggregateId->value, $workspaceName->value));
+        } catch (NodeAggregateCurrentlyExists | NodeNameIsAlreadyCovered | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint | DimensionSpacePointIsNotYetOccupied | TetheredNodesCannotBePartiallyCopied $e) {
+            return ConflictResponse::because($e->getMessage());
+        } catch (NodeAggregateCurrentlyDoesNotExist | NodeTypeIsAbstract | NodeTypeIsOfTypeRoot | NodeConstraintException | PropertyCannotBeSet | ReferenceCannotBeSet $e) {
+            return UnprocessableContentResponse::because($e->getMessage());
         }
-        $copy = $targetSubgraph->findNodeById($copyId);
-        return $copy !== null
-            ? NodeCreatedResponse::copy(Schema\Node::from($copy))
-            : NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $copyId->value, $workspace->value, $targetPoint->toJson()));
+
+        $copiedNode = $targetSubgraph->findNodeById($copyId);
+        if ($copiedNode === null) {
+            return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s and the dimension space point %s', $copyId->value, $workspaceName->value, $targetPoint->toJson()));
+        }
+
+        return NodeCreatedResponse::copy(Schema\Node::from($copiedNode));
     }
 }

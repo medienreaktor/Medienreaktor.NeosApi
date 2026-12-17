@@ -44,15 +44,12 @@ class NodesTest extends ContentRepositoryTestCase
         // every account may read nodes, which ones is up to its node privileges
         $token = $this->token('nobody-machine', 'nodes.read');
 
-        foreach ([self::nodePath('some-node'), self::nodePath('some-node', ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{"language":"de"}'])] as $path) {
+        // the content repository registry's message
+        foreach ([self::nodePath('some-node'), self::nodePath('some-node', ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{"language":"de"}']), self::listPath([])] as $path) {
             $response = $this->get($path, $token);
             self::assertSame(404, $response->getStatusCode(), $path . ': ' . $response->getBody());
-            self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+            self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
         }
-        // listNodes passes on the content repository registry's message
-        $response = $this->get(self::listPath([]), $token);
-        self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
     }
 
     #[Test]
@@ -85,7 +82,7 @@ class NodesTest extends ContentRepositoryTestCase
         foreach (['children', 'descendants', 'ancestors', 'references', 'backreferences', 'variants'] as $relation) {
             $response = $this->get(self::relatedPath('some-node', $relation, ['includeRemoved' => 'true']), $token);
             self::assertSame(404, $response->getStatusCode(), $relation . ': ' . $response->getBody());
-            self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+            self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
         }
         $paths = self::json($this->get('/api/openapi.json', null))['paths'];
         self::assertSame(
@@ -116,7 +113,7 @@ class NodesTest extends ContentRepositoryTestCase
 
         $response = $this->post($path . '?dimensionSpacePoint=%7B%7D', $token, ['parentNodeAggregateId' => 'other-node', 'succeedingSiblingNodeAggregateId' => 'third-node', 'targetDimensionSpacePoint' => '{"language":"de"}']);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+        self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
 
         // without a point, the one without dimensions: as far as the content repository lookup
         self::assertSame(404, $this->post($path, $token, ['parentNodeAggregateId' => 'other-node'])->getStatusCode());
@@ -145,7 +142,7 @@ class NodesTest extends ContentRepositoryTestCase
         foreach ([[], ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{"language":"de"}', 'text' => 'Über uns'], ['text' => '']] as $query) {
             $response = $this->get(self::uriPathSegmentPath('some-node', $query), $token);
             self::assertSame(404, $response->getStatusCode(), (string)json_encode($query) . ': ' . $response->getBody());
-            self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+            self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
         }
         $response = $this->get(self::uriPathSegmentPath('some-node', []), $this->token('nobody-machine', 'me.read'));
         self::assertSame(403, $response->getStatusCode(), (string)$response->getBody());
@@ -271,7 +268,7 @@ class NodesTest extends ContentRepositoryTestCase
 
         $response = $this->patch(self::propertiesPath('some-node', ['workspaceName' => 'user-editor']), $token, $body);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+        self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
         self::assertSame(404, $this->patch(self::propertiesPath('some-node', ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{"language":"de"}']), $token, $body)->getStatusCode());
 
         // without a point, the one without dimensions: as far as the content repository lookup
@@ -321,7 +318,7 @@ class NodesTest extends ContentRepositoryTestCase
 
         $response = $this->post(self::uriPathSegmentPath('some-node', ['workspaceName' => 'user-editor']), $token, ['text' => 'Über uns']);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+        self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
         // the title if there is no text
         self::assertSame(404, $this->post(self::uriPathSegmentPath('some-node', ['workspaceName' => 'user-editor']), $token, [])->getStatusCode());
 
@@ -352,7 +349,7 @@ class NodesTest extends ContentRepositoryTestCase
         foreach ([['workspaceName' => 'user-editor'], ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{"language":"de"}']] as $query) {
             $response = $this->post(self::listPath($query), $token, $body);
             self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-            self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+            self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
         }
         $all = $body + ['succeedingSiblingNodeAggregateId' => 'other-node', 'nodeAggregateId' => 'new-node'];
         self::assertSame(404, $this->post(self::listPath(['workspaceName' => 'user-editor']), $token, $all)->getStatusCode());
@@ -415,7 +412,7 @@ class NodesTest extends ContentRepositoryTestCase
         foreach ([['workspaceName' => 'user-editor'], ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{"language":"de"}']] as $query) {
             $response = $this->delete(self::nodePath('some-node', $query), $token);
             self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-            self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+            self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
         }
 
         // without a point, the one without dimensions: as far as the content repository lookup
@@ -452,17 +449,15 @@ class NodesTest extends ContentRepositoryTestCase
 
         $response = $this->put(self::tagsPath('some-node', $workspace, 'disabled'), $token, []);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+        self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
         self::assertSame(404, $this->delete(self::tagsPath('some-node', $workspace, 'disabled'), $token)->getStatusCode());
 
         // without a point, the one without dimensions: as far as the content repository lookup
         self::assertSame(404, $this->put(self::tagsPath('some-node', ['dimensionSpacePoint' => null], 'disabled'), $token, [])->getStatusCode());
         self::assertSame(404, $this->delete(self::tagsPath('some-node', ['dimensionSpacePoint' => null], 'disabled'), $token)->getStatusCode());
 
-        // removed is up to deleteNode and the trash
-        foreach ([$this->put(self::tagsPath('some-node', $workspace, 'removed'), $token, []), $this->delete(self::tagsPath('some-node', $workspace, 'removed'), $token)] as $response) {
-            self::assertSame(422, $response->getStatusCode(), (string)$response->getBody());
-        }
+        // removed is a 422 only for a node that is found, the lookup comes first
+        self::assertSame(404, $this->put(self::tagsPath('some-node', $workspace, 'removed'), $token, [])->getStatusCode());
 
         // not a tag, their schemas reject them
         foreach (['Disabled', 'with space', str_repeat('a', 37)] as $tag) {
@@ -497,7 +492,7 @@ class NodesTest extends ContentRepositoryTestCase
 
         $response = $this->post(self::restorePath('some-node', ['workspaceName' => 'user-editor']), $token, []);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+        self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
 
         self::assertSame(400, $this->post(self::restorePath('Not_An_Id', ['workspaceName' => 'user-editor']), $token, [])->getStatusCode());
     }
@@ -522,7 +517,7 @@ class NodesTest extends ContentRepositoryTestCase
 
         $response = $this->put(self::nodeTypePath('some-node', ['workspaceName' => 'user-editor']), $token, $body);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+        self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
 
         // without a point, the one without dimensions: as far as the content repository lookup
         self::assertSame(404, $this->put(self::nodeTypePath('some-node', ['dimensionSpacePoint' => null]), $token, $body)->getStatusCode());
@@ -554,7 +549,7 @@ class NodesTest extends ContentRepositoryTestCase
         foreach ([['parentNodeAggregateId' => 'other-node'], ['succeedingSiblingNodeAggregateId' => 'other-node'], ['parentNodeAggregateId' => 'other-node', 'succeedingSiblingNodeAggregateId' => 'third-node']] as $body) {
             $response = $this->post($path, $token, $body);
             self::assertSame(404, $response->getStatusCode(), (string)json_encode($body) . ': ' . $response->getBody());
-            self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+            self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
         }
 
         // without a point, the one without dimensions: as far as the content repository lookup
@@ -589,7 +584,7 @@ class NodesTest extends ContentRepositoryTestCase
 
         $response = $this->patch(self::referencesPath('some-node', ['workspaceName' => 'user-editor']), $token, $body);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+        self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
 
         // without a point, the one without dimensions: as far as the content repository lookup
         self::assertSame(404, $this->patch(self::referencesPath('some-node', ['dimensionSpacePoint' => null]), $token, $body)->getStatusCode());
@@ -618,7 +613,7 @@ class NodesTest extends ContentRepositoryTestCase
 
         $response = $this->post($path, $token, ['dimensionSpacePoint' => '{"language":"de"}', 'copyContent' => true]);
         self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+        self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
 
         // without a point, the one without dimensions: as far as the content repository lookup
         self::assertSame(404, $this->post(self::variantsPath('some-node', ['dimensionSpacePoint' => null]), $token, ['dimensionSpacePoint' => '{"language":"de"}'])->getStatusCode());
@@ -649,7 +644,7 @@ class NodesTest extends ContentRepositoryTestCase
         foreach ([[], ['workspaceName' => 'user-editor']] as $query) {
             $response = $this->get(self::variantsPath('some-node', $query), $token);
             self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
-            self::assertSame('There is no content repository with the ID unknown', self::json($response)['detail']);
+            self::assertSame('A content repository with id "unknown" is not configured', self::json($response)['detail']);
         }
         self::assertSame(403, $this->get(self::variantsPath('some-node', []), $this->token('nobody-machine', 'me.read'))->getStatusCode());
         self::assertSame(401, $this->get(self::variantsPath('some-node', []), null)->getStatusCode());
@@ -697,10 +692,10 @@ class NodesTest extends ContentRepositoryTestCase
         $this->requireLiveWorkspaceAndAdministrator();
         $siteNodeId = $this->siteNodeId();
 
-        // without a point, the one without dimensions, which a content repository with dimensions doesn't have
+        // without a point, the one without dimensions, which a content repository with dimensions doesn't have: the
+        // node isn't found in it (until the content repository rejects the point itself)
         $response = $this->get(self::path($siteNodeId, ['workspaceName' => 'live']), $this->token('admin-machine', 'nodes.read'));
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertSame('The content repository default has dimensions, give dimensionSpacePoint, GET /cr/default lists them and their values', self::json($response)['detail']);
+        self::assertSame(404, $response->getStatusCode(), (string)$response->getBody());
 
         // the entry point for getNode
         $response = $this->get(self::path($siteNodeId, self::IN_LIVE), $this->token('admin-machine', 'nodes.read'));
@@ -767,6 +762,11 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame([], self::json($response)['tags']);
         self::assertSame(404, $this->delete(self::path($id . '/tags/disabled', $inLive), $token)->getStatusCode());
+
+        // removed is up to deleteNode and the trash
+        foreach ([$this->put(self::path($id . '/tags/removed', $inLive), $token, []), $this->delete(self::path($id . '/tags/removed', $inLive), $token)] as $response) {
+            self::assertSame(422, $response->getStatusCode(), (string)$response->getBody());
+        }
     }
 
     #[Test]
@@ -872,11 +872,12 @@ class NodesTest extends ContentRepositoryTestCase
         $parent = $this->createPage($token, $siteNodeId, 'Parent');
         $child = $this->createPage($token, $parent, 'Child');
 
-        // nearest first, without the root
+        // nearest first, the root last
         $ancestors = self::json($this->get(self::path($child . '/ancestors', self::IN_LIVE), $token));
-        self::assertSame([$parent, $siteNodeId], array_column($ancestors['data'], 'nodeAggregateId'));
-        self::assertSame(2, $ancestors['meta']['total']);
-        self::assertSame([$siteNodeId], array_column(self::json($this->get(self::path($child . '/ancestors', self::IN_LIVE + ['offset' => '1']), $token))['data'], 'nodeAggregateId'));
+        self::assertSame([$parent, $siteNodeId], array_slice(array_column($ancestors['data'], 'nodeAggregateId'), 0, 2));
+        self::assertSame('Neos.Neos:Sites', $ancestors['data'][2]['nodeType']);
+        self::assertSame(3, $ancestors['meta']['total']);
+        self::assertNull($ancestors['links']);
         self::assertSame([$siteNodeId], array_column(self::json($this->get(self::path($child . '/ancestors', self::IN_LIVE + ['filterByNodeType' => 'Neos.Neos:Site']), $token))['data'], 'nodeAggregateId'));
 
         $descendants = self::json($this->get(self::path($parent . '/descendants', self::IN_LIVE + ['filterByNodeType' => 'Neos.Neos:Document']), $token));
@@ -962,7 +963,7 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(['removed'], $node['tags']);
         // what is below and above it as well
         self::assertContains($child, array_column(self::json($this->get(self::path($parent . '/children', self::IN_LIVE + ['includeRemoved' => 'true']), $token))['data'], 'nodeAggregateId'));
-        self::assertSame([$parent, $siteNodeId], array_column(self::json($this->get(self::path($child . '/ancestors', self::IN_LIVE + ['includeRemoved' => 'true']), $token))['data'], 'nodeAggregateId'));
+        self::assertSame([$parent, $siteNodeId], array_slice(array_column(self::json($this->get(self::path($child . '/ancestors', self::IN_LIVE + ['includeRemoved' => 'true']), $token))['data'], 'nodeAggregateId'), 0, 2));
         $child = self::json($this->get(self::path($child, self::IN_LIVE + ['includeRemoved' => '1']), $token));
         self::assertSame([[], ['removed']], [$child['tags'], $child['inheritedTags']]);
 

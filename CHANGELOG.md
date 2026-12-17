@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ancestors` any more, and no `hasChildren` (`include=hasChildren`, `children.hasChildren` and
   `hasChildrenOfNodeType` are gone): `listNodeChildren` with `limit=1` tells whether there are any.
   `updateNodeReferences` returns the plain node. `listNodeVariants` takes no `include`.
+  `listNodeAncestors` isn't paged: it lists all ancestors, `links` is null. Unlike
+  `include=ancestors` it ends with the content repository's root node `Neos.Neos:Sites`.
 - **Breaking: `listNodes` without `nodeAggregateIds` lists the whole workspace**, below
   the root node `Neos.Neos:Sites`, no longer below the default site's node.
 - **Breaking: `listNodes` takes `nodeAggregateIds` instead of `filterByNodeAggregateId`.** It reads
@@ -52,8 +54,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the order of the ids), without `links`; the filters, `search`, `sort`, `offset` and `limit` don't apply
   (no 400 for combining them any more). `listWorkspaceEvents` keeps `filterByNodeAggregateId`, a filter of
   the events.
-- **`listNodes` no longer answers unknown node types in `filterByNodeType` with a 400**: they are left to
-  the content repository. The other node listings and `listWorkspaceChanges` still do.
+- **The node listings no longer answer unknown node types in `filterByNodeType` with a 400**: they are left
+  to the content repository. `listWorkspaceChanges` still does.
+- **Breaking: the node operations no longer answer a `dimensionSpacePoint` the content repository doesn't have
+  with a 400**, also not an omitted one in a content repository with dimensions: reads find nothing in it (a
+  404 for a node), until the content repository rejects such a point itself.
+- The node operations' 404 for an unknown content repository has the content repository registry's message
+  (`A content repository with id "…" is not configured`).
 - **Breaking: `include` is gone from `listWorkspaceChanges` and `listWorkspaceEvents`.** What a
   change does is `GET …/workspaces/{workspaceName}/changes/{nodeAggregateId}/diff` with the
   change's `originDimensionSpacePoint` (omitted for a change to the whole aggregate,

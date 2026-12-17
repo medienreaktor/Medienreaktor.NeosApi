@@ -361,7 +361,9 @@ class WorkspacesContentRepositoryTest extends ContentRepositoryTestCase
         $node = self::json($this->get('/api/cr/default/workspaces/team/nodes/b-page?includeRemoved=true&dimensionSpacePoint=' . $point, $this->token('editor-machine', 'nodes.read')));
         self::assertSame(['removed'], $node['tags']);
         $ancestors = self::json($this->get('/api/cr/default/workspaces/team/nodes/b-page/ancestors?includeRemoved=true&dimensionSpacePoint=' . $point, $this->token('editor-machine', 'nodes.read')))['data'];
-        self::assertSame([self::SITE], array_column($ancestors, 'nodeAggregateId'));
+        // the site, then the content repository's root
+        self::assertSame([self::SITE, 'Neos.Neos:Sites'], [$ancestors[0]['nodeAggregateId'], $ancestors[1]['nodeType']]);
+        self::assertCount(2, $ancestors);
     }
 
     #[Test]
