@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Tests\Functional\Endpoint\Nodes\Domain;
+namespace Neos\Api\Tests\Functional\Endpoint\Nodes\Utility;
 
-use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
-use Neos\Api\Endpoint\Nodes\Domain\NodePropertyValueConverter;
+use Neos\Api\Endpoint\Nodes\Exception\InvalidPropertyValueException;
+use Neos\Api\Endpoint\Nodes\Utility\NodePropertyValueConverter;
 use Neos\ContentRepository\Core\NodeType\NodeType;
 use Neos\ContentRepository\Core\NodeType\NodeTypeName;
 use Neos\Flow\Tests\FunctionalTestCase;
@@ -33,7 +33,7 @@ class NodePropertyValueConverterTest extends FunctionalTestCase
             try {
                 NodePropertyValueConverter::toWrite(self::nodeType(), ['date' => $date], $this->objectManager->get(AssetRepository::class));
                 self::fail($date . ' was written');
-            } catch (InvalidPropertyValue $exception) {
+            } catch (InvalidPropertyValueException $exception) {
                 self::assertSame('The value of the property date is no RFC 3339 date', $exception->getMessage(), $date);
             }
         }

@@ -6,8 +6,7 @@ namespace Neos\Api\Endpoint\Nodes;
 
 use Behat\Transliterator\Transliterator;
 use Neos\Api\Endpoint\ContentRepositories;
-use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
-use Neos\Api\Endpoint\Nodes\Domain\NodePropertyValueConverter;
+use Neos\Api\Endpoint\Nodes\Exception\InvalidPropertyValueException;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
 use Neos\Api\Endpoint\Nodes\Parameter\NodePropertyCriteria;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeSort;
@@ -26,6 +25,7 @@ use Neos\Api\Endpoint\Nodes\Response\NodeCreatedResponse;
 use Neos\Api\Endpoint\Nodes\Response\NodeListingResponse;
 use Neos\Api\Endpoint\Nodes\Response\NodeReferenceListingResponse;
 use Neos\Api\Endpoint\Nodes\Response\NodeVariantListingResponse;
+use Neos\Api\Endpoint\Nodes\Utility\NodePropertyValueConverter;
 use Neos\Api\Endpoint\Workspaces;
 use Neos\Api\Security\ApiAuthContextProvider;
 use Neos\Api\Security\ApiScopes;
@@ -257,7 +257,7 @@ final readonly class Nodes
 
         try {
             $propertyValues = NodePropertyValueConverter::toWrite($nodeType, $values, $this->assetRepository);
-        } catch (InvalidPropertyValue $e) {
+        } catch (InvalidPropertyValueException $e) {
             return UnprocessableContentResponse::because($e->getMessage());
         }
 
@@ -746,7 +746,7 @@ final readonly class Nodes
 
         try {
             $propertyValues = NodePropertyValueConverter::toWrite($nodeType, $update->properties, $this->assetRepository);
-        } catch (InvalidPropertyValue $e) {
+        } catch (InvalidPropertyValueException $e) {
             return UnprocessableContentResponse::because($e->getMessage());
         }
 
@@ -950,7 +950,7 @@ final readonly class Nodes
 
         try {
             $referencesToWrite = NodePropertyValueConverter::referencesToWrite($nodeType, $update->references, $this->assetRepository);
-        } catch (InvalidPropertyValue $e) {
+        } catch (InvalidPropertyValueException $e) {
             return UnprocessableContentResponse::because($e->getMessage());
         }
 

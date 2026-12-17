@@ -2,8 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Neos\Api\Endpoint\Nodes\Domain;
+namespace Neos\Api\Endpoint\Nodes\Utility;
 
+use Neos\Api\Endpoint\Nodes\Exception\InvalidPropertyValueException;
 use Neos\ContentRepository\Core\Feature\NodeModification\Dto\PropertyValuesToWrite;
 use Neos\ContentRepository\Core\Feature\NodeReferencing\Dto\NodeReferencesForName;
 use Neos\ContentRepository\Core\Feature\NodeReferencing\Dto\NodeReferencesToWrite;
@@ -36,7 +37,7 @@ final class NodePropertyValueConverter
      * Null unsets a property
      *
      * @param array<string, mixed> $values
-     * @throws InvalidPropertyValue
+     * @throws InvalidPropertyValueException
      */
     public static function toWrite(NodeType $nodeType, array $values, AssetRepository $assetRepository): PropertyValuesToWrite
     {
@@ -46,7 +47,7 @@ final class NodePropertyValueConverter
             // the internal properties of Neos 8 (_hidden, …): Neos still declares _hidden, which the Neos UI turns into
             // the tag disabled, the content repository would store it as a property that hides nothing
             if (str_starts_with($name, '_')) {
-                throw new InvalidPropertyValue(sprintf('The property %s is internal to Neos, not one to write: a node is hidden with its tag disabled (tagNode)', $name));
+                throw new InvalidPropertyValueException(sprintf('The property %s is internal to Neos, not one to write: a node is hidden with its tag disabled (tagNode)', $name));
             }
             $converted[$name] = $nodeType->hasProperty($name) ? self::convert($name, $nodeType->getPropertyType($name), $value, $assetRepository) : $value;
         }
@@ -59,7 +60,7 @@ final class NodePropertyValueConverter
      * the reference declares. Their form is NodeReferencesUpdate::referenceList(), the body's schema checked it
      *
      * @param array<string, list<array{nodeAggregateId: string, properties?: array<string, mixed>}>> $values
-     * @throws InvalidPropertyValue
+     * @throws InvalidPropertyValueException
      */
     public static function referencesToWrite(NodeType $nodeType, array $values, AssetRepository $assetRepository): NodeReferencesToWrite
     {
@@ -98,14 +99,14 @@ final class NodePropertyValueConverter
      * What JSON can't carry, a value that isn't in the form of its type (e.g. a number for a date) is handed on for
      * the content repository to reject
      *
-     * @throws InvalidPropertyValue for a date that isn't one or an asset that doesn't exist
+     * @throws InvalidPropertyValueException for a date that isn't one or an asset that doesn't exist
      */
     private static function convert(string $name, string $type, mixed $value, AssetRepository $assetRepository): mixed
     {
         return match (true) {
             ($type === 'float' || $type === 'double') && is_int($value) => (float)$value,
             in_array($type, self::DATE_TYPES, true) && is_string($value) => self::date($value)
-                ?? throw new InvalidPropertyValue(sprintf('The value of the property %s is no RFC 3339 date', $name)),
+                ?? throw new InvalidPropertyValueException(sprintf('The value of the property %s is no RFC 3339 date', $name)),
             self::isAssetType($type) && self::isAssetId($value) => self::asset($name, $value, $assetRepository),
             self::isAssetListType($type) && is_array($value) && array_is_list($value) => array_map(
                 static fn (mixed $item) => self::isAssetId($item) ? self::asset($name, $item, $assetRepository) : $item,
@@ -136,13 +137,13 @@ final class NodePropertyValueConverter
      * the content repository's to check
      *
      * @param array{id: string} $value
-     * @throws InvalidPropertyValue if there is no asset with the id
+     * @throws InvalidPropertyValueException if there is no asset with the id
      */
     private static function asset(string $name, array $value, AssetRepository $assetRepository): AssetInterface
     {
         $asset = $assetRepository->findByIdentifier($value['id']);
         if (!$asset instanceof AssetInterface) {
-            throw new InvalidPropertyValue(sprintf('There is no asset with the ID %s for the property %s', $value['id'], $name));
+            throw new InvalidPropertyValueException(sprintf('There is no asset with the ID %s for the property %s', $value['id'], $name));
         }
         return $asset;
     }
