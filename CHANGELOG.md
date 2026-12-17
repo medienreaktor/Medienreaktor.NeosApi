@@ -52,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the order of the ids), without `links`; the filters, `search`, `sort`, `offset` and `limit` don't apply
   (no 400 for combining them any more). `listWorkspaceEvents` keeps `filterByNodeAggregateId`, a filter of
   the events.
+- **`listNodes` no longer answers unknown node types in `filterByNodeType` with a 400**: they are left to
+  the content repository. The other node listings and `listWorkspaceChanges` still do.
 - **Breaking: `include` is gone from `listWorkspaceChanges` and `listWorkspaceEvents`.** What a
   change does is `GET …/workspaces/{workspaceName}/changes/{nodeAggregateId}/diff` with the
   change's `originDimensionSpacePoint` (omitted for a change to the whole aggregate,
