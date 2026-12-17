@@ -11,7 +11,6 @@ use Neos\ContentRepository\Core\Feature\NodeReferencing\Dto\NodeReferenceToWrite
 use Neos\ContentRepository\Core\NodeType\NodeType;
 use Neos\ContentRepository\Core\SharedModel\Node\NodeAggregateId;
 use Neos\ContentRepository\Core\SharedModel\Node\ReferenceName;
-use Neos\Flow\Annotations as Flow;
 use Neos\Media\Domain\Model\AssetInterface;
 use Neos\Media\Domain\Model\ImageInterface;
 use Neos\Media\Domain\Repository\AssetRepository;
@@ -23,16 +22,14 @@ use Neos\Media\Domain\Repository\AssetRepository;
  * is handed on as it is
  *
  * Whether a property is declared and its value fits the type is the content repository's to check (PropertyCannotBeSet,
- * ReferenceCannotBeSet), except for the internal properties of Neos, which it accepts
+ * ReferenceCannotBeSet), except for the internal properties of Neos, which it accepts. Static: what it needs is passed in
  */
-#[Flow\Scope('singleton')]
-final readonly class PropertyValues
+final class NodePropertyValueConverter
 {
     private const array DATE_TYPES = ['DateTime', '\DateTime', 'DateTimeImmutable', '\DateTimeImmutable', 'DateTimeInterface', '\DateTimeInterface'];
 
-    public function __construct(
-        private AssetRepository $assetRepository,
-    ) {
+    private function __construct()
+    {
     }
 
     /**
@@ -41,7 +38,7 @@ final readonly class PropertyValues
      * @param array<string, mixed> $values
      * @throws InvalidPropertyValue
      */
-    public function toWrite(NodeType $nodeType, array $values): PropertyValuesToWrite
+    public static function toWrite(NodeType $nodeType, array $values, AssetRepository $assetRepository): PropertyValuesToWrite
     {
         $converted = [];
         foreach ($values as $name => $value) {
@@ -51,7 +48,7 @@ final readonly class PropertyValues
             if (str_starts_with($name, '_')) {
                 throw new InvalidPropertyValue(sprintf('The property %s is internal to Neos, not one to write: a node is hidden with its tag disabled (tagNode)', $name));
             }
-            $converted[$name] = $nodeType->hasProperty($name) ? $this->convert($name, $nodeType->getPropertyType($name), $value) : $value;
+            $converted[$name] = $nodeType->hasProperty($name) ? self::convert($name, $nodeType->getPropertyType($name), $value, $assetRepository) : $value;
         }
         return PropertyValuesToWrite::fromArray($converted);
     }
@@ -64,7 +61,7 @@ final readonly class PropertyValues
      * @param array<string, list<array{nodeAggregateId: string, properties?: array<string, mixed>}>> $values
      * @throws InvalidPropertyValue
      */
-    public function referencesToWrite(NodeType $nodeType, array $values): NodeReferencesToWrite
+    public static function referencesToWrite(NodeType $nodeType, array $values, AssetRepository $assetRepository): NodeReferencesToWrite
     {
         $referencesForNames = [];
         foreach ($values as $name => $references) {
@@ -73,7 +70,7 @@ final readonly class PropertyValues
             $declaredProperties = $nodeType->getReferences()[$name]['properties'] ?? [];
             $referencesForNames[] = NodeReferencesForName::fromReferences(
                 ReferenceName::fromString($name),
-                array_map(fn (array $reference) => $this->reference($declaredProperties, $reference), $references),
+                array_map(static fn (array $reference) => self::reference($declaredProperties, $reference, $assetRepository), $references),
             );
         }
         return NodeReferencesToWrite::create(...$referencesForNames);
@@ -83,14 +80,14 @@ final readonly class PropertyValues
      * @param array<string, array{type?: string}> $declaredProperties
      * @param array{nodeAggregateId: string, properties?: array<string, mixed>} $reference
      */
-    private function reference(array $declaredProperties, array $reference): NodeReferenceToWrite
+    private static function reference(array $declaredProperties, array $reference, AssetRepository $assetRepository): NodeReferenceToWrite
     {
         $target = NodeAggregateId::fromString($reference['nodeAggregateId']);
         $converted = [];
         foreach ($reference['properties'] ?? [] as $propertyName => $value) {
             $propertyName = (string)$propertyName;
             $type = $declaredProperties[$propertyName]['type'] ?? null;
-            $converted[$propertyName] = $type !== null ? $this->convert($propertyName, $type, $value) : $value;
+            $converted[$propertyName] = $type !== null ? self::convert($propertyName, $type, $value, $assetRepository) : $value;
         }
         return $converted === []
             ? NodeReferenceToWrite::fromTarget($target)
@@ -103,15 +100,15 @@ final readonly class PropertyValues
      *
      * @throws InvalidPropertyValue for a date that isn't one or an asset that doesn't exist
      */
-    private function convert(string $name, string $type, mixed $value): mixed
+    private static function convert(string $name, string $type, mixed $value, AssetRepository $assetRepository): mixed
     {
         return match (true) {
             ($type === 'float' || $type === 'double') && is_int($value) => (float)$value,
             in_array($type, self::DATE_TYPES, true) && is_string($value) => self::date($value)
                 ?? throw new InvalidPropertyValue(sprintf('The value of the property %s is no RFC 3339 date', $name)),
-            self::isAssetType($type) && self::isAssetId($value) => $this->asset($name, $value),
+            self::isAssetType($type) && self::isAssetId($value) => self::asset($name, $value, $assetRepository),
             self::isAssetListType($type) && is_array($value) && array_is_list($value) => array_map(
-                fn (mixed $item) => self::isAssetId($item) ? $this->asset($name, $item) : $item,
+                static fn (mixed $item) => self::isAssetId($item) ? self::asset($name, $item, $assetRepository) : $item,
                 $value,
             ),
             default => $value,
@@ -141,9 +138,9 @@ final readonly class PropertyValues
      * @param array{id: string} $value
      * @throws InvalidPropertyValue if there is no asset with the id
      */
-    private function asset(string $name, array $value): AssetInterface
+    private static function asset(string $name, array $value, AssetRepository $assetRepository): AssetInterface
     {
-        $asset = $this->assetRepository->findByIdentifier($value['id']);
+        $asset = $assetRepository->findByIdentifier($value['id']);
         if (!$asset instanceof AssetInterface) {
             throw new InvalidPropertyValue(sprintf('There is no asset with the ID %s for the property %s', $value['id'], $name));
         }

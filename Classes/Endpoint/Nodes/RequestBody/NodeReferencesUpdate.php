@@ -15,7 +15,7 @@ use Neos\JsonSchema\Support\ObjectProperties;
  * Changes to the references of a node: the ones to replace by reference name, what is left out stays as it is
  *
  * There is no applyTo(), as NodePropertiesUpdate. The schema is written out, references is a map, which schematic
- * can't discover from an array: the schema checks the form of its lists, they arrive as arrays, PropertyValues
+ * can't discover from an array: the schema checks the form of its lists, they arrive as arrays, NodePropertyValueConverter
  * converts them by the node type
  */
 final readonly class NodeReferencesUpdate implements ProvidesSchema

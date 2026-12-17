@@ -12,7 +12,7 @@ use Neos\JsonSchema\Support\ObjectProperties;
 /**
  * Changes to the properties of a node: the ones to set by name, what is left out stays as it is
  *
- * There is no applyTo(): a node is changed by a command, which PropertyValues builds the values for. The schema is
+ * There is no applyTo(): a node is changed by a command, which NodePropertyValueConverter builds the values for. The schema is
  * written out, properties is a map, which schematic can't discover from an array
  */
 final readonly class NodePropertiesUpdate implements ProvidesSchema

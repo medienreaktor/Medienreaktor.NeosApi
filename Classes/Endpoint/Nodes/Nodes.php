@@ -7,7 +7,7 @@ namespace Neos\Api\Endpoint\Nodes;
 use Behat\Transliterator\Transliterator;
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
-use Neos\Api\Endpoint\Nodes\Domain\PropertyValues;
+use Neos\Api\Endpoint\Nodes\Domain\NodePropertyValueConverter;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
 use Neos\Api\Endpoint\Nodes\Parameter\NodePropertyCriteria;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeSort;
@@ -86,6 +86,7 @@ use Neos\ContentRepositoryRegistry\Exception\InvalidConfigurationException;
 use Neos\Flow\I18n\Exception\InvalidLocaleIdentifierException;
 use Neos\Flow\I18n\Locale;
 use Neos\Flow\Security;
+use Neos\Media\Domain\Repository\AssetRepository;
 use Neos\Neos\Domain\Exception\TetheredNodesCannotBePartiallyCopied;
 use Neos\Neos\Domain\Service\NodeDuplication\NodeAggregateIdMapping;
 use Neos\Neos\Domain\Service\NodeDuplicationService;
@@ -108,7 +109,7 @@ final readonly class Nodes
         private ContentRepositoryRegistry $contentRepositoryRegistry,
         private Security\Context $securityContext,
         private ContentRepositoryAuthorizationService $contentRepositoryAuthorizationService,
-        private PropertyValues $propertyValues,
+        private AssetRepository $assetRepository,
         private TransliterationService $transliterationService,
         private NodeUriPathSegmentGenerator $nodeUriPathSegmentGenerator,
         private NodeDuplicationService $nodeDuplicationService,
@@ -255,7 +256,7 @@ final readonly class Nodes
         }
 
         try {
-            $propertyValues = $this->propertyValues->toWrite($nodeType, $values);
+            $propertyValues = NodePropertyValueConverter::toWrite($nodeType, $values, $this->assetRepository);
         } catch (InvalidPropertyValue $e) {
             return UnprocessableContentResponse::because($e->getMessage());
         }
@@ -744,7 +745,7 @@ final readonly class Nodes
         }
 
         try {
-            $propertyValues = $this->propertyValues->toWrite($nodeType, $update->properties);
+            $propertyValues = NodePropertyValueConverter::toWrite($nodeType, $update->properties, $this->assetRepository);
         } catch (InvalidPropertyValue $e) {
             return UnprocessableContentResponse::because($e->getMessage());
         }
@@ -948,7 +949,7 @@ final readonly class Nodes
         }
 
         try {
-            $referencesToWrite = $this->propertyValues->referencesToWrite($nodeType, $update->references);
+            $referencesToWrite = NodePropertyValueConverter::referencesToWrite($nodeType, $update->references, $this->assetRepository);
         } catch (InvalidPropertyValue $e) {
             return UnprocessableContentResponse::because($e->getMessage());
         }
