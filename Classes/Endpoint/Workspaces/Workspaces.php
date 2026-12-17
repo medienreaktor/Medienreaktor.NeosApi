@@ -29,6 +29,7 @@ use Neos\Api\Endpoint\Workspaces\RequestBody\WorkspaceRoleAssign;
 use Neos\Api\Endpoint\Workspaces\RequestBody\WorkspaceUpdate;
 use Neos\Api\Endpoint\Workspaces\Response\WorkspaceConflict;
 use Neos\Api\Endpoint\Workspaces\Response\WorkspaceCreated;
+use Neos\Api\Infrastructure\ContentRepository\ConcurrencyRetry;
 use Neos\Api\Infrastructure\ContentRepository\ContentRepositoryFinder;
 use Neos\Api\Infrastructure\ContentRepository\ContentStreamEvents;
 use Neos\Api\Infrastructure\ContentRepository\ContentStreamEventsFactory;
@@ -66,6 +67,7 @@ use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\Flow\Annotations as Flow;
 use Neos\Neos\Domain\Model;
 use Neos\Neos\Domain\Service\NodeTypeNameFactory;
+use Neos\EventStore\Exception\ConcurrencyException;
 use Neos\Neos\Domain\Service\WorkspacePublishingService;
 use Neos\Neos\Domain\Service\WorkspaceService;
 use Neos\Neos\Domain\SubtreeTagging\SoftRemoval\SoftRemovalGarbageCollector;
@@ -463,7 +465,7 @@ final readonly class Workspaces
             return $this->workspaceOf($workspace);
         }
         try {
-            $this->workspacePublishingService->changeBaseWorkspace($workspace->contentRepository->id, $workspace->workspace->workspaceName, $change->baseWorkspaceName->toWorkspaceName());
+            ConcurrencyRetry::run(fn () => $this->workspacePublishingService->changeBaseWorkspace($workspace->contentRepository->id, $workspace->workspace->workspaceName, $change->baseWorkspaceName->toWorkspaceName()));
         } catch (WorkspaceCommandSkipped) {
             // the base was changed to it meanwhile
             return $this->workspaceOf($workspace);
@@ -475,6 +477,8 @@ final readonly class Workspaces
             return UnprocessableContent::because(sprintf('The workspace %s can\'t be based on itself', $workspaceName->value));
         } catch (CircularRelationBetweenWorkspacesException) {
             return UnprocessableContent::because(sprintf('The workspace %s can\'t be based on %s, which is based on it', $workspaceName->value, $change->baseWorkspaceName->value));
+        } catch (ConcurrencyException) {
+            return Conflict::because(sprintf('The workspace %s was changed by another request at the same time, its base wasn\'t changed, try again', $workspaceName->value));
         }
         // Neos' cache flushing hook doesn't handle WorkspaceBaseWorkspaceWasChanged, the content of the old base would be rendered
         $this->contentCacheFlusher->flushWorkspace(
@@ -569,22 +573,11 @@ final readonly class Workspaces
      */
     private function publishOrDiscard(ReadableWorkspace $workspace, SharedModel\Node\NodeAggregateId|array|null $scope, bool $publish): int|Forbidden|WorkspaceConflict
     {
-        $crId = $workspace->contentRepository->id;
         $name = $workspace->workspace->workspaceName;
         $baseName = $workspace->workspace->baseWorkspaceName?->value;
-        $service = $this->workspacePublishingService;
         try {
-            if ($scope === null) {
-                $count = self::countUnlessSkipped(fn () => $publish
-                    ? $service->publishWorkspace($crId, $name)->numberOfPublishedChanges
-                    : $service->discardAllWorkspaceChanges($crId, $name)->numberOfDiscardedChanges);
-            } elseif ($scope instanceof SharedModel\Node\NodeAggregateId) {
-                $count = self::countUnlessSkipped(fn () => $publish
-                    ? $service->publishChangesInSite($crId, $name, $scope)->numberOfPublishedChanges
-                    : $service->discardChangesInSite($crId, $name, $scope)->numberOfDiscardedChanges);
-            } else {
-                $count = $this->publishOrDiscardDocuments($workspace, $scope, $publish);
-            }
+            // a publish collides with writes to the workspace and with other publishes to its base, e.g. live
+            $count = ConcurrencyRetry::run(fn () => $this->publishOrDiscardScope($workspace, $scope, $publish));
         } catch (AccessDenied) {
             // Neos checks with Flow's security context, which may know other roles than the token's account
             return Forbidden::because($publish
@@ -601,8 +594,35 @@ final readonly class Workspaces
         } catch (NodeAggregateCurrentlyDoesNotExist) {
             // checked before, removed meanwhile
             return WorkspaceConflict::removedMeanwhile(sprintf('A selected site or document was removed from the workspace %s meanwhile', $name->value));
+        } catch (ConcurrencyException) {
+            return WorkspaceConflict::concurrentlyChanged($publish
+                ? sprintf('The workspace %s or its base workspace %s was changed by another request at the same time, nothing was published, try again', $name->value, $baseName)
+                : sprintf('The workspace %s was changed by another request at the same time, nothing was discarded, try again', $name->value));
         }
         return $count;
+    }
+
+    /**
+     * Publishes or discards the changes of the scope and counts them, see publishOrDiscard()
+     *
+     * @param SharedModel\Node\NodeAggregateId|list<SharedModel\Node\NodeAggregateId>|null $scope
+     */
+    private function publishOrDiscardScope(ReadableWorkspace $workspace, SharedModel\Node\NodeAggregateId|array|null $scope, bool $publish): int
+    {
+        $crId = $workspace->contentRepository->id;
+        $name = $workspace->workspace->workspaceName;
+        $service = $this->workspacePublishingService;
+        if ($scope === null) {
+            return self::countUnlessSkipped(fn () => $publish
+                ? $service->publishWorkspace($crId, $name)->numberOfPublishedChanges
+                : $service->discardAllWorkspaceChanges($crId, $name)->numberOfDiscardedChanges);
+        }
+        if ($scope instanceof SharedModel\Node\NodeAggregateId) {
+            return self::countUnlessSkipped(fn () => $publish
+                ? $service->publishChangesInSite($crId, $name, $scope)->numberOfPublishedChanges
+                : $service->discardChangesInSite($crId, $name, $scope)->numberOfDiscardedChanges);
+        }
+        return $this->publishOrDiscardDocuments($workspace, $scope, $publish);
     }
 
     /**
@@ -732,7 +752,7 @@ final readonly class Workspaces
             return Forbidden::because(sprintf('You may not write to the workspace %s', $workspaceName->value));
         }
         try {
-            $this->workspacePublishingService->rebaseWorkspace($workspace->contentRepository->id, $workspace->workspace->workspaceName, $strategy->toRebaseErrorHandlingStrategy());
+            ConcurrencyRetry::run(fn () => $this->workspacePublishingService->rebaseWorkspace($workspace->contentRepository->id, $workspace->workspace->workspaceName, $strategy->toRebaseErrorHandlingStrategy()));
         } catch (WorkspaceCommandSkipped) {
             // up to date already, only fail skips it: force rebases anyway
             return $this->workspaceOf($workspace);
@@ -742,6 +762,8 @@ final readonly class Workspaces
         } catch (WorkspaceRebaseFailed $exception) {
             // nothing changed, the workspace has its content stream still
             return WorkspaceConflict::of($exception, $workspace, sprintf('The changes of the workspace %s conflict with its base workspace %s, nothing was rebased. Rebase with strategy force to drop the conflicting changes and keep the others.', $workspaceName->value, $workspace->workspace->baseWorkspaceName->value));
+        } catch (ConcurrencyException) {
+            return WorkspaceConflict::concurrentlyChanged(sprintf('The workspace %s was changed by another request at the same time, nothing was rebased, try again', $workspaceName->value));
         }
         return $this->workspaceOf($workspace);
     }

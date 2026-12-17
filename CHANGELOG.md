@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-17
+
+### Fixed
+
+- **A write that collides with another one to the same workspace is tried again, then a 409,
+  no longer a 500.** Two requests that change one workspace at once, e.g. two overlapping
+  writes of the Neos Studio during a move, or two editors publishing to live, made one of them
+  fail with the content repository's `ConcurrencyException` ("Expected version … actual
+  version …"). Neos.Api now sends the write again, up to three attempts, each after a random
+  pause that grows (50 to 100 ms, then 100 to 200 ms), so the other request's changes are
+  projected first and colliding requests don't meet again. If the third attempt collides as
+  well, the answer is a 409 that says to try again; nothing was written. This applies to
+  every node write (create, properties, references, URI path segment, delete, tag, untag,
+  restore, node type, move, variant, copy) and to publishing, discarding, rebasing and
+  changing a workspace's base. The 409 of publish, discard and rebase has the title
+  `concurrent`. `deleteNode`, `tagNode` and `untagNode` document the 409 as well now.
+
 ## [2.1.0] - 2026-12-16
 
 ### Added
@@ -429,7 +446,8 @@ Same code as [1.0].
   users, the user's own profile and password, and data sources. Every endpoint has a
   privilege of its own. Licensed under GPL-3.0.
 
-[Unreleased]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.1.0...HEAD
+[Unreleased]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.1.1...HEAD
+[2.1.1]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.1.0...2.1.1
 [2.1.0]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.9...2.1.0
 [2.0.9]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.8...2.0.9
 [2.0.8]: https://github.com/medienreaktor/Medienreaktor.NeosApi/compare/2.0.7...2.0.8

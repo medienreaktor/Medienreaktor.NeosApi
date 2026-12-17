@@ -29,6 +29,7 @@ use Neos\Api\Endpoint\Nodes\Response\NodeCreated;
 use Neos\Api\Endpoint\Workspaces;
 use Neos\Api\Endpoint\Workspaces\Domain\ReadableWorkspace;
 use Neos\Api\Endpoint\Workspaces\Domain\WorkspaceResolver;
+use Neos\Api\Infrastructure\ContentRepository\ConcurrencyRetry;
 use Neos\Api\Infrastructure\ContentRepository\ContentSubgraphs;
 use Neos\Api\Infrastructure\ContentRepository\FlatDescendantNodesFactory;
 use Neos\Api\Infrastructure\ContentRepository\InvalidPropertyValue;
@@ -92,6 +93,7 @@ use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\Neos\Domain\Exception\TetheredNodesCannotBePartiallyCopied;
 use Neos\Neos\Domain\Service\NodeDuplication\NodeAggregateIdMapping;
 use Neos\Neos\Domain\Service\NodeDuplicationService;
+use Neos\EventStore\Exception\ConcurrencyException;
 use Neos\Neos\Domain\SubtreeTagging\NeosSubtreeTag;
 use Neos\OpenApi\Attributes\AuthContext;
 use Neos\OpenApi\Attributes\Operation;
@@ -570,7 +572,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[Parameter(in: 'query', description: 'The dimension space point to delete the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): NotFound|BadRequest|Forbidden|UnprocessableContent|null {
+    ): NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent|null {
         $node = $this->nodeIn($contentRepositoryId, $nodeAggregateId, $workspaceName, $dimensionSpacePoint);
         if (!$node instanceof ContentGraph\Node) {
             return $node;
@@ -609,7 +611,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[Parameter(in: 'query', description: 'The dimension space point to tag the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): Schema\Node|NotFound|BadRequest|Forbidden|UnprocessableContent {
+    ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
             return UnprocessableContent::because('Nodes can\'t be tagged removed, deleteNode removes them');
         }
@@ -646,7 +648,7 @@ final readonly class Nodes
         Workspaces\Schema\WorkspaceName $workspaceName,
         #[Parameter(in: 'query', description: 'The dimension space point to untag the node in (and the points that fall back to it), as JSON. If omitted, as for getNode')]
         Schema\DimensionSpacePoint|null $dimensionSpacePoint = null,
-    ): Schema\Node|NotFound|BadRequest|Forbidden|UnprocessableContent {
+    ): Schema\Node|NotFound|BadRequest|Forbidden|Conflict|UnprocessableContent {
         // removed nodes aren't found, restoring them is up to restore()
         if ($tag->toSubtreeTag()->equals(NeosSubtreeTag::removed())) {
             return UnprocessableContent::because('removed can\'t be untagged, restoreNode restores removed nodes');
@@ -698,10 +700,12 @@ final readonly class Nodes
             return Conflict::because(sprintf('The workspace %s is outdated, rebase it first', $workspace->workspace->workspaceName->value));
         }
         try {
-            $this->nodeRestoration->restore($workspace->contentRepository, $contentGraph, $nodeAggregate);
+            ConcurrencyRetry::run(fn () => $this->nodeRestoration->restore($workspace->contentRepository, $contentGraph, $nodeAggregate));
         } catch (AccessDenied) {
             // no node to send() for, removed nodes aren't in any subgraph
             return Forbidden::because(sprintf('You may not restore the node %s in the workspace %s', $id->value, $workspace->workspace->workspaceName->value));
+        } catch (ConcurrencyException) {
+            return self::concurrentlyChanged($workspace->workspace->workspaceName);
         }
         return null;
     }
@@ -971,19 +975,33 @@ final readonly class Nodes
 
     /**
      * Sends the command (or runs the writes) for the node, a 403 if the account may not (AccessDenied: its workspace
-     * roles or node privileges), null if it was sent. The command's other exceptions are up to the operation
+     * roles or node privileges), null if it was sent. A write that collides with others to the workspace runs again
+     * (ConcurrencyRetry), a 409 if it still collides. The command's other exceptions are up to the operation
+     *
+     * Writes of several commands (variants, copies) run again as a whole: if the first collided, nothing was written,
+     * if a later one did, the first is rejected the next time (the variant or copy exists already), a 409 as well
      *
      * @param string $action what the account may not do, e.g. "change the node …"
      * @param CommandInterface|\Closure(): void $write
      */
-    private function send(ContentGraph\Node $node, string $action, CommandInterface|\Closure $write): ?Forbidden
+    private function send(ContentGraph\Node $node, string $action, CommandInterface|\Closure $write): Forbidden|Conflict|null
     {
         try {
-            $write instanceof CommandInterface ? $this->contentRepositoryRegistry->get($node->contentRepositoryId)->handle($write) : $write();
+            ConcurrencyRetry::run(fn () => $write instanceof CommandInterface ? $this->contentRepositoryRegistry->get($node->contentRepositoryId)->handle($write) : $write());
         } catch (AccessDenied) {
             return Forbidden::because(sprintf('You may not %s in the workspace %s', $action, $node->workspaceName->value));
+        } catch (ConcurrencyException) {
+            return self::concurrentlyChanged($node->workspaceName);
         }
         return null;
+    }
+
+    /**
+     * The 409 of a write that kept colliding with others to the same workspace
+     */
+    private static function concurrentlyChanged(SharedModel\Workspace\WorkspaceName $workspaceName): Conflict
+    {
+        return Conflict::because(sprintf('The workspace %s was changed by another request at the same time, try again', $workspaceName->value));
     }
 
     /**

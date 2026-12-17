@@ -66,6 +66,15 @@ final readonly class WorkspaceConflict implements ApiResponse
     }
 
     /**
+     * Another request changed the workspace or its base at the same time, also each time it was tried again
+     * (ConcurrencyRetry): nothing was done
+     */
+    public static function concurrentlyChanged(string $detail): self
+    {
+        return new self(self::problem('concurrent', $detail, new ConflictingChangeList(), 0));
+    }
+
+    /**
      * Nothing is completed before a conflict: a publish or discard is one command (completedDocumentAggregateIds and
      * numberOfCompletedChanges stay in the schema for clients of 2.0, always empty and 0)
      */
