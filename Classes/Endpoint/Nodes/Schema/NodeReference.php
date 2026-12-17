@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Nodes\Schema;
 
+use Neos\Api\Endpoint\Nodes\Utility\NodePropertyValueConverter;
 use Neos\ContentRepository\Core\Projection\ContentGraph;
+use Neos\Flow\Core\Bootstrap;
+use Neos\Flow\ResourceManagement\ResourceManager;
 use Neos\JsonSchema\ObjectSchema;
 use Neos\JsonSchema\ProvidesSchema;
 use Neos\JsonSchema\Schema;
@@ -31,7 +34,7 @@ final readonly class NodeReference implements ProvidesSchema
 
     public static function from(ContentGraph\Reference $reference): self
     {
-        $properties = $reference->properties !== null ? Node::serializedProperties($reference->properties) : [];
+        $properties = $reference->properties !== null ? NodePropertyValueConverter::toRead($reference->properties, Bootstrap::$staticObjectManager->get(ResourceManager::class)) : [];
         return new self($reference->name->value, $properties === [] ? new \stdClass() : $properties, Node::from($reference->node));
     }
 

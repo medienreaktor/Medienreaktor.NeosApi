@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Neos\Api\Endpoint\Workspaces\Domain;
 
-use Neos\Api\Endpoint\Nodes;
+use Neos\Api\Endpoint\Nodes\Utility\NodePropertyValueConverter;
 use Neos\Api\Endpoint\Nodes\Schema\NodeAggregateId;
 use Neos\Api\Endpoint\Nodes\Schema\NodeName;
 use Neos\Api\Endpoint\NodeTypes\Schema\NodeTypeName;
@@ -27,6 +27,8 @@ use Neos\ContentRepository\Core\SharedModel;
 use Neos\EventStore\Model\EventEnvelope;
 use Neos\EventStore\Model\EventStream\EventStreamInterface;
 use Neos\Flow\Annotations as Flow;
+use Neos\Flow\Persistence\PersistenceManagerInterface;
+use Neos\Flow\ResourceManagement\ResourceManager;
 
 /**
  * An event of a content stream → what it changed about its node compared to just before it (events, not state), for
@@ -100,6 +102,8 @@ final class EventDiffer
      */
     public function __construct(
         private readonly ReadableWorkspace $workspace,
+        private readonly ResourceManager $resourceManager,
+        private readonly PersistenceManagerInterface $persistenceManager,
         public readonly int $lookback = self::DEFAULT_LOOKBACK,
     ) {
     }
@@ -253,7 +257,7 @@ final class EventDiffer
             $old = $this->propertyBefore($node, $origin, $name);
             // decoded JSON values are identical exactly when their serialization is
             if ($old !== $value) {
-                $diffs[] = new PropertyDiff($name, Nodes\Schema\Node::serializedPropertyValue($old), Nodes\Schema\Node::serializedPropertyValue($value));
+                $diffs[] = new PropertyDiff($name, NodePropertyValueConverter::serializedToRead($old, $this->resourceManager, $this->persistenceManager), NodePropertyValueConverter::serializedToRead($value, $this->resourceManager, $this->persistenceManager));
             }
         }
         return new EventDiff(null, null, null, new PropertyDiffList(...$diffs), new ReferenceDiffList(), null, true);
@@ -269,7 +273,7 @@ final class EventDiffer
         $properties = [];
         foreach ($values as $name => $value) {
             if ($value !== null) {
-                $properties[] = new PropertyDiff($name, null, Nodes\Schema\Node::serializedPropertyValue($value));
+                $properties[] = new PropertyDiff($name, null, NodePropertyValueConverter::serializedToRead($value, $this->resourceManager, $this->persistenceManager));
             }
         }
         $targets = self::referenceTargets($payload['nodeReferences'] ?? null);

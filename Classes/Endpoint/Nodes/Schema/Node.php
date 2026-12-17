@@ -5,16 +5,14 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Nodes\Schema;
 
 use Neos\Api\Endpoint\ContentRepositories\Schema\ContentRepositoryId;
+use Neos\Api\Endpoint\Nodes\Utility\NodePropertyValueConverter;
 use Neos\Api\Endpoint\NodeTypes\Schema\NodeTypeName;
 use Neos\Api\Endpoint\Workspaces\Schema\WorkspaceName;
 use Neos\ContentRepository\Core\Projection\ContentGraph;
 use Neos\Flow\Core\Bootstrap;
-use Neos\Flow\Persistence\PersistenceManagerInterface;
 use Neos\Flow\ResourceManagement\ResourceManager;
-use Neos\Media\Domain\Model\AssetInterface;
 use Neos\Neos\Domain\NodeLabel\NodeLabelGeneratorInterface;
 use Neos\Neos\Domain\SubtreeTagging\NeosSubtreeTag;
-use Neos\Utility\ObjectAccess;
 use Neos\JsonSchema\ArraySchema;
 use Neos\JsonSchema\BooleanSchema;
 use Neos\JsonSchema\Nullable;
@@ -83,51 +81,8 @@ final readonly class Node implements ProvidesSchema
             array_values($tags),
             array_values($inheritedTags),
             NodeTimestamps::from($node),
-            self::serializedProperties($node->properties),
+            NodePropertyValueConverter::toRead($node->properties, Bootstrap::$staticObjectManager->get(ResourceManager::class)),
         );
-    }
-
-    /**
-     * The properties in their serialized form, as the content repository stores them, so they are JSON-safe: e.g. a
-     * date as ISO 8601 string. Assets, also in a list, are {"id": "…", "url": "…"} instead, null if the asset is gone
-     *
-     * @return array<string, mixed>
-     */
-    public static function serializedProperties(ContentGraph\PropertyCollection $properties): array
-    {
-        $values = [];
-        foreach ($properties->serialized()->getPlainValues() as $name => $value) {
-            $deserialized = is_array($value) ? $properties[$name] : null;
-            $values[$name] = match (true) {
-                // only arrays can be serialized assets, the others need no deserializing
-                !is_array($value) => $value,
-                $deserialized instanceof AssetInterface => self::asset($deserialized),
-                is_array($deserialized) && $deserialized !== [] && array_is_list($deserialized) && array_filter($deserialized, static fn (mixed $item) => !$item instanceof AssetInterface) === [] => array_map(self::asset(...), $deserialized),
-                // a single asset that is gone deserializes to null
-                $deserialized === null && self::isSerializedAsset($value) => null,
-                default => $value,
-            };
-        }
-        return $values;
-    }
-
-    /**
-     * A plain property value as the content repository stores it, e.g. in an event's payload, as serializedProperties()
-     * gives it: assets, also in a list, by their identifier as {"id": "…", "url": "…"}, null if the asset is gone (left
-     * out of a list)
-     */
-    public static function serializedPropertyValue(mixed $value): mixed
-    {
-        if (!is_array($value) || $value === []) {
-            return $value;
-        }
-        if (self::isSerializedAsset($value)) {
-            return self::serializedAsset($value);
-        }
-        if (array_is_list($value) && array_filter($value, static fn (mixed $item) => !self::isSerializedAsset($item)) === []) {
-            return array_values(array_filter(array_map(self::serializedAsset(...), $value)));
-        }
-        return $value;
     }
 
     public static function schema(): Schema
@@ -168,43 +123,5 @@ final readonly class Node implements ProvidesSchema
             additionalProperties: false,
             required: ['contentRepositoryId', 'workspaceName', 'dimensionSpacePoint', 'originDimensionSpacePoint', 'nodeAggregateId', 'name', 'nodeType', 'label', 'classification', 'isHidden', 'isHiddenByAncestor', 'isShineThrough', 'tags', 'inheritedTags', 'timestamps', 'properties'],
         );
-    }
-
-    /**
-     * Whether the value is an asset as the content repository's property converter serializes persisted objects
-     */
-    private static function isSerializedAsset(mixed $value): bool
-    {
-        return is_array($value)
-            && is_string($value['__flow_object_type'] ?? null)
-            && is_string($value['__identifier'] ?? null)
-            && is_a($value['__flow_object_type'], AssetInterface::class, true);
-    }
-
-    /**
-     * @param array<mixed> $serialized
-     * @return array{id: string, url: string|null}|null
-     */
-    private static function serializedAsset(array $serialized): ?array
-    {
-        $type = $serialized['__flow_object_type'];
-        if (!is_string($type) || !class_exists($type) || !is_string($serialized['__identifier'] ?? null)) {
-            return null;
-        }
-        $asset = Bootstrap::$staticObjectManager->get(PersistenceManagerInterface::class)->getObjectByIdentifier($serialized['__identifier'], $type);
-        return $asset instanceof AssetInterface ? self::asset($asset) : null;
-    }
-
-    /**
-     * @return array{id: string, url: string|null}
-     */
-    private static function asset(AssetInterface $asset): array
-    {
-        $url = Bootstrap::$staticObjectManager->get(ResourceManager::class)->getPublicPersistentResourceUri($asset->getResource());
-        $id = ObjectAccess::getProperty($asset, 'Persistence_Object_Identifier', true);
-        return [
-            'id' => is_string($id) ? $id : '',
-            'url' => is_string($url) ? $url : null,
-        ];
     }
 }

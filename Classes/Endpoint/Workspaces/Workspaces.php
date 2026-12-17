@@ -57,6 +57,8 @@ use Neos\ContentRepositoryRegistry\ContentRepositoryRegistry;
 use Neos\ContentRepositoryRegistry\Exception\ContentRepositoryNotFoundException;
 use Neos\ContentRepositoryRegistry\Exception\InvalidConfigurationException;
 use Neos\Flow\Annotations as Flow;
+use Neos\Flow\Persistence\PersistenceManagerInterface;
+use Neos\Flow\ResourceManagement\ResourceManager;
 use Neos\Flow\Security;
 use Neos\Neos\Domain\Model;
 use Neos\Neos\Domain\Service\NodeTypeNameFactory;
@@ -99,6 +101,8 @@ final readonly class Workspaces
         private ChangeDiffer $changeDiffer,
         private WorkspaceRoleSubjects $workspaceRoleSubjects,
         private ChangePublisher $changePublisher,
+        private ResourceManager $resourceManager,
+        private PersistenceManagerInterface $persistenceManager,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.maxRead')]
         ?int $maxEventsRead = null,
         #[Flow\InjectConfiguration(path: 'workspaceEvents.diffLookback')]
@@ -1250,6 +1254,6 @@ final readonly class Workspaces
         if ($eventNodeAggregateId !== null && !$workspace->mayReadNodeAggregate($eventNodeAggregateId)) {
             return NotFoundResponse::because(sprintf('There is no event %d in the current content stream of the workspace %s', $sequenceNumber->value, $workspaceName->value));
         }
-        return new EventDiffer($workspace, $this->eventDiffLookback)->diffEvent($contentStream, $event);
+        return new EventDiffer($workspace, $this->resourceManager, $this->persistenceManager, $this->eventDiffLookback)->diffEvent($contentStream, $event);
     }
 }

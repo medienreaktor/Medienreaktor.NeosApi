@@ -10,20 +10,30 @@ use Neos\ContentRepository\Core\Feature\NodeReferencing\Dto\NodeReferencesForNam
 use Neos\ContentRepository\Core\Feature\NodeReferencing\Dto\NodeReferencesToWrite;
 use Neos\ContentRepository\Core\Feature\NodeReferencing\Dto\NodeReferenceToWrite;
 use Neos\ContentRepository\Core\NodeType\NodeType;
+use Neos\ContentRepository\Core\Projection\ContentGraph\PropertyCollection;
 use Neos\ContentRepository\Core\SharedModel\Node\NodeAggregateId;
 use Neos\ContentRepository\Core\SharedModel\Node\ReferenceName;
+use Neos\Flow\Persistence\PersistenceManagerInterface;
+use Neos\Flow\ResourceManagement\ResourceManager;
 use Neos\Media\Domain\Model\AssetInterface;
 use Neos\Media\Domain\Model\ImageInterface;
 use Neos\Media\Domain\Repository\AssetRepository;
+use Neos\Utility\ObjectAccess;
 
 /**
- * The counterpart of Nodes\Schema\Node::serializedProperties() and its references: property values in the form the API
- * reads them, converted to what the content repository writes where JSON can't carry it, by the type the node type
- * declares: dates from RFC 3339 strings, assets (also in a list) from {"id": "…"}, integers to floats. Everything else
- * is handed on as it is
+ * Node property values between the content repository and the API, in both directions, so the form is defined once
  *
- * Whether a property is declared and its value fits the type is the content repository's to check (PropertyCannotBeSet,
- * ReferenceCannotBeSet), except for the internal properties of Neos, which it accepts. Static: what it needs is passed in
+ * Read (toRead(), serializedToRead()): the values in their serialized form, as the content repository stores them,
+ * so they are JSON-safe (e.g. a date as ISO 8601 string). Assets, also in a list, are {"id": "…", "url": "…"} instead,
+ * null if the asset is gone.
+ *
+ * Write (toWrite(), referencesToWrite()): the values in that form, converted to what the content repository writes
+ * where JSON can't carry it, by the type the node type declares: dates from RFC 3339 strings, assets (also in a list)
+ * from {"id": "…"}, integers to floats. Everything else is handed on as it is. Whether a property is declared and its
+ * value fits the type is the content repository's to check (PropertyCannotBeSet, ReferenceCannotBeSet), except for
+ * the internal properties of Neos, which it accepts.
+ *
+ * Static: the services it needs are passed in
  */
 final class NodePropertyValueConverter
 {
@@ -31,6 +41,48 @@ final class NodePropertyValueConverter
 
     private function __construct()
     {
+    }
+
+    /**
+     * The properties of a node or reference as the API reads them
+     *
+     * @return array<string, mixed>
+     */
+    public static function toRead(PropertyCollection $properties, ResourceManager $resourceManager): array
+    {
+        $values = [];
+        foreach ($properties->serialized()->getPlainValues() as $name => $value) {
+            $deserialized = is_array($value) ? $properties[$name] : null;
+            $values[$name] = match (true) {
+                // only arrays can be serialized assets, the others need no deserializing
+                !is_array($value) => $value,
+                $deserialized instanceof AssetInterface => self::readAsset($deserialized, $resourceManager),
+                is_array($deserialized) && $deserialized !== [] && array_is_list($deserialized) && array_filter($deserialized, static fn (mixed $item) => !$item instanceof AssetInterface) === [] => array_map(static fn (AssetInterface $asset) => self::readAsset($asset, $resourceManager), $deserialized),
+                // a single asset that is gone deserializes to null
+                $deserialized === null && self::isSerializedAsset($value) => null,
+                default => $value,
+            };
+        }
+        return $values;
+    }
+
+    /**
+     * A plain property value as the content repository stores it, e.g. in an event's payload, as toRead() gives it:
+     * assets, also in a list, by their identifier as {"id": "…", "url": "…"}, null if the asset is gone (left out of a
+     * list)
+     */
+    public static function serializedToRead(mixed $value, ResourceManager $resourceManager, PersistenceManagerInterface $persistenceManager): mixed
+    {
+        if (!is_array($value) || $value === []) {
+            return $value;
+        }
+        if (self::isSerializedAsset($value)) {
+            return self::readSerializedAsset($value, $resourceManager, $persistenceManager);
+        }
+        if (array_is_list($value) && array_filter($value, static fn (mixed $item) => !self::isSerializedAsset($item)) === []) {
+            return array_values(array_filter(array_map(static fn (array $item) => self::readSerializedAsset($item, $resourceManager, $persistenceManager), $value)));
+        }
+        return $value;
     }
 
     /**
@@ -168,5 +220,43 @@ final class NodePropertyValueConverter
     private static function isAssetListType(string $type): bool
     {
         return preg_match('/^array<[^>]+>$/', $type) === 1 && self::isAssetType(substr($type, 6, -1));
+    }
+
+    /**
+     * Whether the value is an asset as the content repository's property converter serializes persisted objects
+     */
+    private static function isSerializedAsset(mixed $value): bool
+    {
+        return is_array($value)
+            && is_string($value['__flow_object_type'] ?? null)
+            && is_string($value['__identifier'] ?? null)
+            && is_a($value['__flow_object_type'], AssetInterface::class, true);
+    }
+
+    /**
+     * @param array<mixed> $serialized
+     * @return array{id: string, url: string|null}|null
+     */
+    private static function readSerializedAsset(array $serialized, ResourceManager $resourceManager, PersistenceManagerInterface $persistenceManager): ?array
+    {
+        $type = $serialized['__flow_object_type'];
+        if (!is_string($type) || !class_exists($type) || !is_string($serialized['__identifier'] ?? null)) {
+            return null;
+        }
+        $asset = $persistenceManager->getObjectByIdentifier($serialized['__identifier'], $type);
+        return $asset instanceof AssetInterface ? self::readAsset($asset, $resourceManager) : null;
+    }
+
+    /**
+     * @return array{id: string, url: string|null}
+     */
+    private static function readAsset(AssetInterface $asset, ResourceManager $resourceManager): array
+    {
+        $url = $resourceManager->getPublicPersistentResourceUri($asset->getResource());
+        $id = ObjectAccess::getProperty($asset, 'Persistence_Object_Identifier', true);
+        return [
+            'id' => is_string($id) ? $id : '',
+            'url' => is_string($url) ? $url : null,
+        ];
     }
 }
