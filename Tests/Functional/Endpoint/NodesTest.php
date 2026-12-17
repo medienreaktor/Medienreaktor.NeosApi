@@ -973,6 +973,47 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
+    public function createsVariantsWithWhatTheyNeedInThePoint(): void
+    {
+        $this->requireLiveWorkspaceAndAdministrator();
+        $siteNodeId = $this->siteNodeId();
+        $token = $this->token('admin-machine', 'nodes.read nodes.create');
+        $inGerman = ['workspaceName' => 'live', 'dimensionSpacePoint' => '{"language":"de"}'];
+        $toGerman = ['dimensionSpacePoint' => '{"language":"de"}'];
+        $parent = $this->createPage($token, $siteNodeId, 'Parent');
+        $child = $this->createPage($token, $parent, 'Child');
+        $text = fn (string $page) => self::json($this->post(self::path('', self::IN_LIVE), $token, ['nodeType' => 'Neos.Demo:Content.Text', 'parentNodeAggregateId' => $this->mainCollection($token, $page)]))['nodeAggregateId'];
+        $parentText = $text($parent);
+        $childText = $text($child);
+
+        // the child with its parent, which isn't in the point yet, without their content
+        $response = $this->post(self::path($child . '/variants', self::IN_LIVE), $token, $toGerman);
+        self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame(200, $this->get(self::path($parent, $inGerman), $token)->getStatusCode());
+        self::assertSame(404, $this->get(self::path($parentText, $inGerman), $token)->getStatusCode());
+        self::assertSame(409, $this->post(self::path($child . '/variants', self::IN_LIVE), $token, $toGerman)->getStatusCode());
+
+        // a tethered node with its page, which has a variant already
+        $response = $this->post(self::path($this->mainCollection($token, $child) . '/variants', self::IN_LIVE), $token, $toGerman);
+        self::assertSame(409, $response->getStatusCode(), (string)$response->getBody());
+        self::assertStringContainsString($child, self::json($response)['detail']);
+
+        // content, also of a page that has a variant already
+        $response = $this->post(self::path($childText . '/variants', self::IN_LIVE), $token, $toGerman + ['copyContent' => true]);
+        self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
+        $sibling = $this->createPage($token, $siteNodeId, 'Sibling');
+        $siblingText = $text($sibling);
+        $subpage = $this->createPage($token, $sibling, 'Subpage');
+        $subpageText = $text($subpage);
+        $response = $this->post(self::path($sibling . '/variants', self::IN_LIVE), $token, $toGerman + ['copyContent' => true]);
+        self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame(200, $this->get(self::path($siblingText, $inGerman), $token)->getStatusCode());
+        // not the documents below it, nor their content
+        self::assertSame(404, $this->get(self::path($subpage, $inGerman), $token)->getStatusCode());
+        self::assertSame(404, $this->get(self::path($subpageText, $inGerman), $token)->getStatusCode());
+    }
+
+    #[Test]
     public function restoresDeletedNodesWithTheirDeletedAncestors(): void
     {
         $this->requireLiveWorkspaceAndAdministrator();

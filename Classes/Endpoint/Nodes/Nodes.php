@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\Nodes;
 use Behat\Transliterator\Transliterator;
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
-use Neos\Api\Endpoint\Nodes\Domain\NodeVariation;
 use Neos\Api\Endpoint\Nodes\Domain\PropertyValues;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
 use Neos\Api\Endpoint\Nodes\Parameter\NodePropertyCriteria;
@@ -49,6 +48,7 @@ use Neos\ContentRepository\Core\Feature\NodeMove\Dto\RelationDistributionStrateg
 use Neos\ContentRepository\Core\Feature\NodeReferencing\Command\SetNodeReferences;
 use Neos\ContentRepository\Core\Feature\NodeTypeChange\Command\ChangeNodeAggregateType;
 use Neos\ContentRepository\Core\Feature\NodeTypeChange\Dto\NodeAggregateTypeChangeChildConstraintConflictResolutionMarkWithTagStrategy;
+use Neos\ContentRepository\Core\Feature\NodeVariation\Command\CreateNodeVariant;
 use Neos\ContentRepository\Core\Feature\NodeVariation\Exception\DimensionSpacePointIsAlreadyOccupied;
 use Neos\ContentRepository\Core\Feature\Security\Exception\AccessDenied;
 use Neos\ContentRepository\Core\Feature\SubtreeTagging\Command\TagSubtree;
@@ -110,7 +110,6 @@ final readonly class Nodes
         private PropertyValues $propertyValues,
         private TransliterationService $transliterationService,
         private NodeUriPathSegmentGenerator $nodeUriPathSegmentGenerator,
-        private NodeVariation $nodeVariation,
         private NodeDuplicationService $nodeDuplicationService,
     ) {
     }
@@ -1517,16 +1516,49 @@ final readonly class Nodes
             return UnprocessableContentResponse::because(sprintf('There is no dimension space point %s (the dimensionSpacePoint of the body) in the content repository %s, GET /cr/%2$s lists its dimensions and their values', $targetPoint->toJson(), $node->contentRepositoryId->value));
         }
 
+        $contentGraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName());
         // with the visibility the node was read with
-        $targetSubgraph = $contentRepository->getContentGraph($workspaceName->toWorkspaceName())->getSubgraph($targetPoint, $node->visibilityConstraints);
-        $varied = $this->nodeVariation->nodeToVary($node);
+        $targetSubgraph = $contentGraph->getSubgraph($targetPoint, $node->visibilityConstraints);
+        $targetOrigin = OriginDimensionSpacePoint::fromDimensionSpacePoint($targetPoint);
 
-        if ($this->nodeVariation->hasVariantIn($varied, OriginDimensionSpacePoint::fromDimensionSpacePoint($targetPoint))) {
+        // as Neos UI: a tethered node is varied with its nearest ancestor that isn't tethered, the content repository
+        // varies tethered children with their parent
+        $varied = $node;
+        while ($varied->classification->isTethered() && ($parent = $subgraph->findParentNode($varied->aggregateId)) !== null && !$parent->classification->isRoot()) {
+            $varied = $parent;
+        }
+
+        if ($contentGraph->findNodeAggregateById($varied->aggregateId)?->occupiesDimensionSpacePoint($targetOrigin) === true) {
             return ConflictResponse::because(sprintf('The node %s has a variant in the dimension space point %s already', $varied->aggregateId->value, $targetPoint->toJson()));
         }
 
+        // as Neos' NodesController::adoptNodeAndParents(): the ancestors not in the target point yet first, top-down,
+        // so the node has a parent there
+        $toVary = [$varied];
+        for ($ancestor = $subgraph->findParentNode($varied->aggregateId); $ancestor !== null && $targetSubgraph->findNodeById($ancestor->aggregateId) === null; $ancestor = $subgraph->findParentNode($ancestor->aggregateId)) {
+            array_unshift($toVary, $ancestor);
+        }
+
+        // with copyContent the content below it, as NodesController::createNodeVariantsForChildNodes(): not documents
+        // nor what is below them, not tethered nodes (they come with their parent), not the ones in the target point
+        // already. Each parent before its children
+        if ($variant->copyContent === true) {
+            $parents = [$varied];
+            while (($parent = array_shift($parents)) !== null) {
+                foreach ($subgraph->findChildNodes($parent->aggregateId, ContentGraph\Filter\FindChildNodesFilter::create(nodeTypes: ContentGraph\Filter\NodeType\NodeTypeCriteria::fromFilterString('!' . NodeTypeNameFactory::NAME_DOCUMENT))) as $child) {
+                    if ($child->classification->isRegular() && $contentGraph->findNodeAggregateById($child->aggregateId)?->occupiesDimensionSpacePoint($targetOrigin) !== true) {
+                        $toVary[] = $child;
+                    }
+                    $parents[] = $child;
+                }
+            }
+        }
+
         try {
-            $this->nodeVariation->vary($varied, $targetSubgraph, $variant->copyContent === true);
+            // each variant a command of its own, nothing is rolled back
+            foreach ($toVary as $sourceNode) {
+                $contentRepository->handle(CreateNodeVariant::create($workspaceName->toWorkspaceName(), $sourceNode->aggregateId, $sourceNode->originDimensionSpacePoint, $targetOrigin));
+            }
         } catch (AccessDenied) {
             return ForbiddenResponse::because(sprintf('You may not create variants of the node %s in the workspace %s', $varied->aggregateId->value, $workspaceName->value));
         } catch (DimensionSpacePointIsAlreadyOccupied | NodeAggregateDoesCurrentlyNotCoverDimensionSpacePoint $e) {
