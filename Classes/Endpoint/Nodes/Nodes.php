@@ -7,7 +7,6 @@ namespace Neos\Api\Endpoint\Nodes;
 use Behat\Transliterator\Transliterator;
 use Neos\Api\Endpoint\ContentRepositories;
 use Neos\Api\Endpoint\Nodes\Domain\InvalidPropertyValue;
-use Neos\Api\Endpoint\Nodes\Domain\NodeRestoration;
 use Neos\Api\Endpoint\Nodes\Domain\NodeVariation;
 use Neos\Api\Endpoint\Nodes\Domain\PropertyValues;
 use Neos\Api\Endpoint\Nodes\Parameter\NodeAggregateIds;
@@ -112,7 +111,6 @@ final readonly class Nodes
         private TransliterationService $transliterationService,
         private NodeUriPathSegmentGenerator $nodeUriPathSegmentGenerator,
         private NodeVariation $nodeVariation,
-        private NodeRestoration $nodeRestoration,
         private NodeDuplicationService $nodeDuplicationService,
     ) {
     }
@@ -1210,7 +1208,7 @@ final readonly class Nodes
             return NotFoundResponse::because(sprintf('There is no node %s in the workspace %s', $nodeAggregateId->value, $workspaceName->value));
         }
 
-        if (!$this->nodeRestoration->isRemoved($nodeAggregate)) {
+        if ($nodeAggregate->getCoveredDimensionsTaggedBy(NeosSubtreeTag::removed(), withoutInherited: true)->isEmpty()) {
             return ConflictResponse::because(sprintf('The node %s isn\'t deleted itself in the workspace %s', $nodeAggregateId->value, $workspaceName->value));
         }
 
@@ -1218,8 +1216,24 @@ final readonly class Nodes
             return ConflictResponse::because(sprintf('The workspace %s is outdated, rebase it first', $workspaceName->value));
         }
 
+        // the node and its ancestors that are removed themselves, in any dimension space point, as Neos' trash restores
+        // them with it (RestoreController::gatherAdditionalAncestorsThatWillBeRestored()), so it has its place in the
+        // tree again. A node may have other parents in other points, each one's ancestors count
+        $toRestore = [$nodeAggregate->nodeAggregateId->value => $nodeAggregate];
+        $ancestors = iterator_to_array($contentGraph->findParentNodeAggregates($nodeAggregate->nodeAggregateId), false);
+        while (($ancestor = array_shift($ancestors)) !== null) {
+            if (!$ancestor->getCoveredDimensionsTaggedBy(NeosSubtreeTag::removed(), withoutInherited: true)->isEmpty()) {
+                $toRestore[$ancestor->nodeAggregateId->value] ??= $ancestor;
+            }
+            array_push($ancestors, ...iterator_to_array($contentGraph->findParentNodeAggregates($ancestor->nodeAggregateId), false));
+        }
+
         try {
-            $this->nodeRestoration->restore($contentRepository, $contentGraph, $nodeAggregate);
+            // untagged with STRATEGY_ALL_VARIANTS in one of the points it is removed in, so it comes back in all of them
+            foreach ($toRestore as $removed) {
+                $points = $removed->getCoveredDimensionsTaggedBy(NeosSubtreeTag::removed(), withoutInherited: true)->points;
+                $contentRepository->handle(UntagSubtree::create($workspaceName->toWorkspaceName(), $removed->nodeAggregateId, reset($points) ?: throw new \LogicException('A removed node aggregate is removed somewhere', 1791449421), NodeVariantSelectionStrategy::STRATEGY_ALL_VARIANTS, NeosSubtreeTag::removed()));
+            }
         } catch (AccessDenied) {
             // no node to send() for, removed nodes aren't in any subgraph
             return ForbiddenResponse::because(sprintf('You may not restore the node %s in the workspace %s', $nodeAggregateId->value, $workspaceName->value));

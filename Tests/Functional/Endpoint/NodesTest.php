@@ -973,6 +973,34 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
+    public function restoresDeletedNodesWithTheirDeletedAncestors(): void
+    {
+        $this->requireLiveWorkspaceAndAdministrator();
+        $siteNodeId = $this->siteNodeId();
+        $token = $this->token('admin-machine', 'nodes.read nodes.create nodes.delete');
+        $parent = $this->createPage($token, $siteNodeId, 'Parent');
+        $child = $this->createPage($token, $parent, 'Child');
+        $restorePath = fn (string $nodeAggregateId) => self::path($nodeAggregateId . '/restore', self::IN_LIVE);
+
+        // not deleted, or only inside a deleted node
+        self::assertSame(409, $this->post($restorePath($child), $token, [])->getStatusCode());
+        self::assertSame(204, $this->delete(self::path($parent, self::IN_LIVE), $token)->getStatusCode());
+        self::assertSame(409, $this->post($restorePath($child), $token, [])->getStatusCode());
+        self::assertSame(404, $this->get(self::path($child, self::IN_LIVE), $token)->getStatusCode());
+
+        // deleted itself and inside a deleted node: the parent comes back with it
+        $response = $this->post(self::path($parent . '/restore', self::IN_LIVE), $token, []);
+        self::assertSame(204, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame(204, $this->delete(self::path($child, self::IN_LIVE), $token)->getStatusCode());
+        self::assertSame(204, $this->delete(self::path($parent, self::IN_LIVE), $token)->getStatusCode());
+        $response = $this->post($restorePath($child), $token, []);
+        self::assertSame(204, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame([], self::json($this->get(self::path($child, self::IN_LIVE), $token))['tags']);
+        self::assertSame([], self::json($this->get(self::path($parent, self::IN_LIVE), $token))['tags']);
+        self::assertSame(409, $this->post($restorePath($parent), $token, [])->getStatusCode());
+    }
+
+    #[Test]
     public function findsDescendantsByLevelAndPosition(): void
     {
         $this->requireLiveWorkspaceAndAdministrator();
