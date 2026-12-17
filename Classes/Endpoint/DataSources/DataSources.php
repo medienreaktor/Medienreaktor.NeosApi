@@ -96,12 +96,7 @@ final readonly class DataSources
             }
             $node = null;
         } else {
-            // the parameters' syntax first, a 400 before anything is looked up
-            try {
-                $point = $dimensionSpacePoint?->toDimensionSpacePoint();
-            } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-                return BadRequestResponse::because(sprintf('dimensionSpacePoint is invalid: %s', $exception->getMessage()));
-            }
+            $point = $dimensionSpacePoint?->toDimensionSpacePoint();
             try {
                 $site = $this->siteRepository->findDefault();
             } catch (Domain\Exception) {

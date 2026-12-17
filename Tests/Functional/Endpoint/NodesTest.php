@@ -64,12 +64,12 @@ class NodesTest extends ContentRepositoryTestCase
             self::assertSame(400, $this->get(self::listPath([$name => $value]), $token)->getStatusCode(), $name);
         }
 
-        // syntax errors before the content repository is looked up
+        // DimensionSpacePoint's constructor rejects them while the parameter is read, before the content repository is looked up
         foreach (['{not json}', '{"language":["de"]}'] as $dimensionSpacePoint) {
             foreach ([self::nodePath('some-node', ['dimensionSpacePoint' => $dimensionSpacePoint]), self::listPath(['dimensionSpacePoint' => $dimensionSpacePoint])] as $path) {
                 $response = $this->get($path, $token);
                 self::assertSame(400, $response->getStatusCode(), $path . ': ' . $response->getBody());
-                self::assertStringStartsWith('dimensionSpacePoint is invalid', self::json($response)['detail']);
+                self::assertSame('/query/dimensionSpacePoint', self::json($response)['issues'][0]['pointer']);
             }
         }
     }
@@ -291,7 +291,7 @@ class NodesTest extends ContentRepositoryTestCase
 
         $response = $this->patch(self::propertiesPath('some-node', ['workspaceName' => 'user-editor', 'dimensionSpacePoint' => '{not json}']), $token, ['title' => 'Home']);
         self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertStringStartsWith('dimensionSpacePoint is invalid', self::json($response)['detail']);
+        self::assertSame('/query/dimensionSpacePoint', self::json($response)['issues'][0]['pointer']);
     }
 
     #[Test]
@@ -733,12 +733,12 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
         self::assertContains($id, array_column(self::json($response)['data'], 'nodeAggregateId'));
 
-        // the body's point is no query parameter: 422s
-        foreach (['{not json}', '{"language":"fr"}'] as $point) {
-            $response = $this->post(self::path($id . '/variants', $inLive), $token, ['dimensionSpacePoint' => $point]);
-            self::assertSame(422, $response->getStatusCode(), $point . ': ' . $response->getBody());
-            self::assertStringContainsString('dimensionSpacePoint of the body', self::json($response)['detail']);
-        }
+        // a malformed point is the body's syntax, rejected while the body is read; one the content repository doesn't have a 422
+        $response = $this->post(self::path($id . '/variants', $inLive), $token, ['dimensionSpacePoint' => '{not json}']);
+        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
+        $response = $this->post(self::path($id . '/variants', $inLive), $token, ['dimensionSpacePoint' => '{"language":"fr"}']);
+        self::assertSame(422, $response->getStatusCode(), (string)$response->getBody());
+        self::assertStringContainsString('dimensionSpacePoint of the body', self::json($response)['detail']);
         $response = $this->post(self::path($id . '/variants', $inLive), $token, ['dimensionSpacePoint' => '{"language":"de"}']);
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame('../' . $id . '?dimensionSpacePoint=%7B%22language%22%3A%22de%22%7D', $response->getHeaderLine('Location'));
@@ -1071,7 +1071,6 @@ class NodesTest extends ContentRepositoryTestCase
             ['parentNodeAggregateId' => 'unknown-node'],
             ['parentNodeAggregateId' => $siteNodeId, 'succeedingSiblingNodeAggregateId' => $child],
             ['parentNodeAggregateId' => $siteNodeId, 'targetDimensionSpacePoint' => '{"language":"fr"}'],
-            ['parentNodeAggregateId' => $siteNodeId, 'targetDimensionSpacePoint' => '{not json}'],
             // a content collection doesn't allow pages
             ['parentNodeAggregateId' => $this->mainCollection($token, $parent)],
             ] as $body
@@ -1079,6 +1078,9 @@ class NodesTest extends ContentRepositoryTestCase
             $response = $this->post(self::path($parent . '/copy', self::IN_LIVE), $token, $body);
             self::assertSame(422, $response->getStatusCode(), (string)json_encode($body) . ': ' . $response->getBody());
         }
+        // a malformed point is the body's syntax, rejected while the body is read
+        $response = $this->post(self::path($parent . '/copy', self::IN_LIVE), $token, ['parentNodeAggregateId' => $siteNodeId, 'targetDimensionSpacePoint' => '{not json}']);
+        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
         self::assertSame(404, $this->post(self::path('unknown-node/copy', self::IN_LIVE), $token, ['parentNodeAggregateId' => $siteNodeId])->getStatusCode());
     }
 

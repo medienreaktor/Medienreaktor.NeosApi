@@ -110,10 +110,10 @@ class DataSourcesTest extends EndpointTestCase
             self::assertSame(400, $this->get(self::path(self::ECHO, $query + $node), $token)->getStatusCode(), (string)json_encode($query));
         }
 
-        // a syntax error before the content repository is looked up
+        // a syntax error, rejected while the parameter is read, before the content repository is looked up
         $response = $this->get(self::path(self::ECHO, ['dimensionSpacePoint' => '{not json}'] + $node), $token);
         self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-        self::assertStringStartsWith('dimensionSpacePoint is invalid', self::json($response)['detail']);
+        self::assertSame('/query/dimensionSpacePoint', self::json($response)['issues'][0]['pointer']);
     }
 
     #[Test]

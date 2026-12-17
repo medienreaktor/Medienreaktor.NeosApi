@@ -1086,12 +1086,7 @@ final readonly class Workspaces
         #[Parameter(in: 'query', description: 'The originDimensionSpacePoint of the change as JSON, e.g. {"language":"en_US"}, {} in a content repository without dimensions. Omitted for a change to the whole aggregate, whose originDimensionSpacePoint is null')]
         ?Nodes\Schema\DimensionSpacePoint $originDimensionSpacePoint = null,
     ): Schema\ChangeDiff|BadRequestResponse|NotFoundResponse|ServerErrorResponse {
-        // the parameters' syntax first, a 400 before anything is looked up
-        try {
-            $origin = $originDimensionSpacePoint !== null ? OriginDimensionSpacePoint::fromDimensionSpacePoint($originDimensionSpacePoint->toDimensionSpacePoint()) : null;
-        } catch (\InvalidArgumentException | \RuntimeException | \TypeError $exception) {
-            return BadRequestResponse::because(sprintf('originDimensionSpacePoint is invalid: %s', $exception->getMessage()));
-        }
+        $origin = $originDimensionSpacePoint !== null ? OriginDimensionSpacePoint::fromDimensionSpacePoint($originDimensionSpacePoint->toDimensionSpacePoint()) : null;
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
         } catch (ContentRepositoryNotFoundException) {
