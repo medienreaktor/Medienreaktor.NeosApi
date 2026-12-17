@@ -24,9 +24,6 @@ final readonly class IncludePaths implements ProvidesSchema
         return new self($value);
     }
 
-    /**
-     * Nothing to include, for an omitted include
-     */
     public static function none(): self
     {
         return new self('');

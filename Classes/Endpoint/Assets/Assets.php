@@ -126,8 +126,8 @@ final readonly class Assets
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
     ): AssetListingResponse|BadRequestResponse|NotFoundResponse {
-        $offset ??= Offset::none();
-        $limit ??= Limit::default();
+        $offset ??= Offset::fromInteger(0);
+        $limit ??= Limit::fromInteger(25);
         $assetSource = $this->assetSourceService->getAssetSources()[$assetSourceId->value] ?? null;
         if ($assetSource === null) {
             return NotFoundResponse::because(sprintf('There is no asset source %s', $assetSourceId->value));

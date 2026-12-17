@@ -13,6 +13,8 @@ use Neos\JsonSchema\Schema;
  */
 final readonly class Offset implements ProvidesSchema
 {
+    public const int MIN = 0;
+
     private function __construct(
         public int $value,
     ) {
@@ -24,17 +26,9 @@ final readonly class Offset implements ProvidesSchema
         return new self($value);
     }
 
-    /**
-     * The first page
-     */
-    public static function none(): self
-    {
-        return new self(0);
-    }
-
     public static function schema(): Schema
     {
         static $schema = null;
-        return $schema ??= IntegerSchema::create(description: 'How many items to skip', default: 0, minimum: 0);
+        return $schema ??= IntegerSchema::create(description: 'How many items to skip', minimum: self::MIN);
     }
 }

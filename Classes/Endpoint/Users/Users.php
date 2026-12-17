@@ -61,8 +61,8 @@ final readonly class Users
         #[Parameter(in: 'query', description: 'How many items at most, 25 if omitted, 100 at most')]
         ?Limit $limit = null,
     ): UserListingResponse {
-        $offset ??= Offset::none();
-        $limit ??= Limit::default();
+        $offset ??= Offset::fromInteger(0);
+        $limit ??= Limit::fromInteger(25);
         $users = $this->userService->getUsers();
         $total = $users->count();
         // a copy of the query, paged in the database

@@ -13,7 +13,7 @@ use Neos\JsonSchema\Schema;
  */
 final readonly class Limit implements ProvidesSchema
 {
-    public const int DEFAULT = 25;
+    public const int MIN = 1;
     public const int MAX = 100;
 
     private function __construct(
@@ -27,14 +27,9 @@ final readonly class Limit implements ProvidesSchema
         return new self($value);
     }
 
-    public static function default(): self
-    {
-        return new self(self::DEFAULT);
-    }
-
     public static function schema(): Schema
     {
         static $schema = null;
-        return $schema ??= IntegerSchema::create(description: 'How many items at most', default: self::DEFAULT, minimum: 1, maximum: self::MAX);
+        return $schema ??= IntegerSchema::create(description: 'How many items at most', minimum: self::MIN, maximum: self::MAX);
     }
 }

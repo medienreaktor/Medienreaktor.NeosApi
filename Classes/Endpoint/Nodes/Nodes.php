@@ -151,9 +151,9 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        $offset ??= Offset::none();
+        $offset ??= Offset::fromInteger(0);
         // all the nodes asked for by their ids on one page, unless a limit says otherwise
-        $limit ??= $filterByNodeAggregateId !== null ? Limit::fromInteger(count($filterByNodeAggregateId->toNodeAggregateIds())) : Limit::default();
+        $limit ??= $filterByNodeAggregateId !== null ? Limit::fromInteger(count($filterByNodeAggregateId->toNodeAggregateIds())) : Limit::fromInteger(25);
         $combinedWithIds = array_keys(array_filter(['filterByProperty' => $filterByProperty, 'search' => $search, 'sort' => $sort]));
         if ($filterByNodeAggregateId !== null && $combinedWithIds !== []) {
             return BadRequestResponse::because(sprintf('filterByNodeAggregateId can\'t be combined with %s', implode(', ', $combinedWithIds)));
@@ -436,8 +436,8 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        $offset ??= Offset::none();
-        $limit ??= Limit::default();
+        $offset ??= Offset::fromInteger(0);
+        $limit ??= Limit::fromInteger(25);
         $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
         if ($unsupportedSortFields !== []) {
             return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
@@ -530,8 +530,8 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        $offset ??= Offset::none();
-        $limit ??= Limit::default();
+        $offset ??= Offset::fromInteger(0);
+        $limit ??= Limit::fromInteger(25);
         $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
         if ($unsupportedSortFields !== []) {
             return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
@@ -618,8 +618,8 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        $offset ??= Offset::none();
-        $limit ??= Limit::default();
+        $offset ??= Offset::fromInteger(0);
+        $limit ??= Limit::fromInteger(25);
         try {
             $nodeTypes = $filterByNodeType?->toNodeTypeCriteria();
         } catch (\InvalidArgumentException $exception) {
@@ -708,8 +708,8 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeReferenceListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        $offset ??= Offset::none();
-        $limit ??= Limit::default();
+        $offset ??= Offset::fromInteger(0);
+        $limit ??= Limit::fromInteger(25);
         $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
         if ($unsupportedSortFields !== []) {
             return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));
@@ -804,8 +804,8 @@ final readonly class Nodes
         #[Parameter(in: 'query', description: 'Find deleted nodes as well (soft removed, tagged removed), as getNode, false if omitted')]
         bool $includeRemoved = false,
     ): NodeReferenceListingResponse|NotFoundResponse|BadRequestResponse|ServerErrorResponse {
-        $offset ??= Offset::none();
-        $limit ??= Limit::default();
+        $offset ??= Offset::fromInteger(0);
+        $limit ??= Limit::fromInteger(25);
         $unsupportedSortFields = NodeQuery::unsupportedSortFields($sort);
         if ($unsupportedSortFields !== []) {
             return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by properties.<name> and %s', implode(', ', $unsupportedSortFields), implode(', ', array_keys(NodeQuery::SORT_TIMESTAMPS))));

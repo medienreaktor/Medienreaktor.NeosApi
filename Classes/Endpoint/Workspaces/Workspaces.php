@@ -1064,7 +1064,7 @@ final readonly class Workspaces
             return NotFoundResponse::because(sprintf('There is no workspace %s in the content repository %s', $workspaceName->value, $contentRepositoryId->value));
         }
         $workspace = ReadableWorkspace::from($contentRepository, $found, $permissions, $contentGraph, $roles, $this->contentRepositoryAuthorizationService);
-        return ChangeQuery::create($filterByDocument, $filterBySite, $filterByChangeType, $nodeTypes, $offset ?? Offset::none(), $limit ?? Limit::default())->page(
+        return ChangeQuery::create($filterByDocument, $filterBySite, $filterByChangeType, $nodeTypes, $offset ?? Offset::fromInteger(0), $limit ?? Limit::fromInteger(25))->page(
             $request,
             $this->workspacePublishingService->pendingWorkspaceChanges($workspace->contentRepository->id, $workspace->workspace->workspaceName),
             $workspace,
@@ -1165,7 +1165,7 @@ final readonly class Workspaces
         if ($sort !== null && !in_array($sort->value, EventQuery::SORTS, true)) {
             return BadRequestResponse::because(sprintf('Can\'t sort by %s, only by %s', $sort->value, implode(' or ', EventQuery::SORTS)));
         }
-        $query = EventQuery::create($after, $limit ?? Limit::default(), $sort, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, $this->maxEventsRead);
+        $query = EventQuery::create($after, $limit ?? Limit::fromInteger(25), $sort, $filterByEventType, $filterByNodeAggregateId, $filterByDocument, $filterByTag, $this->maxEventsRead);
         try {
             $contentRepository = $this->contentRepositoryRegistry->get($contentRepositoryId->toContentRepositoryId());
         } catch (ContentRepositoryNotFoundException) {
