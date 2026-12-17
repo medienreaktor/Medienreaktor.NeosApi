@@ -46,9 +46,9 @@ final readonly class NodeReferencesUpdate implements ProvidesSchema
     }
 
     /**
-     * The references of one name, as NodeCreate takes them as well
+     * The references of one name
      */
-    public static function referenceList(): Schema
+    private static function referenceList(): Schema
     {
         static $schema = null;
         return $schema ??= ArraySchema::create(

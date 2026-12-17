@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Neos\Api\Endpoint\Nodes\Domain;
 
 /**
- * A property value PropertyValues can't write: an undeclared property, a value that doesn't fit its type or a type it
- * can't convert to yet. The message is for the caller of the API
+ * A property value PropertyValues can't convert: an internal property of Neos (_hidden), a date that isn't one, an
+ * asset that doesn't exist. Whether a property is declared and its value fits the type the content repository checks.
+ * The message is for the caller of the API
  */
 final class InvalidPropertyValue extends \DomainException
 {

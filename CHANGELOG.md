@@ -51,7 +51,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PATCH …/nodes/{nodeAggregateId}/properties` takes `{"properties": {"title": "Home"}}`,
   `…/references` takes `{"references": {"relatedPages": […]}}`, as `createNode` does, no longer
   the bare map. The bare map is a 400.
-- **Breaking: a malformed reference is a 400, no longer a 422.** In `createNode` and
+- **Property values are checked by the content repository.** An undeclared property or a value
+  that doesn't fit its type, an undeclared reference or one the content repository doesn't allow
+  is still a 422 in `createNode`, `updateNodeProperties` and `updateNodeReferences`, its `detail`
+  is now the content repository's message. Internal properties
+  (`_hidden`, …), dates that aren't RFC 3339 and unknown assets stay the API's 422s.
+- **Breaking: `createNode` takes no `references`.** Set them afterwards with
+  `updateNodeReferences`, which the content repository checks (`CreateNodeAggregateWithNode`
+  takes references unchecked). A body with `references` is a 400.
+- **Breaking: a malformed reference is a 400, no longer a 422.** In
   `updateNodeReferences` the body's schema describes each reference
   (`{"nodeAggregateId": "…", "properties": {…}}`, `properties` optional, nothing else): no list, no or
   an invalid `nodeAggregateId` or another field is a 400 with its pointer. Unknown references,

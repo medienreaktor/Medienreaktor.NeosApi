@@ -33,13 +33,27 @@ class PropertyValuesTest extends FunctionalTestCase
                 $this->objectManager->get(PropertyValues::class)->toWrite(self::nodeType(), ['date' => $date]);
                 self::fail($date . ' was written');
             } catch (InvalidPropertyValue $exception) {
-                self::assertSame('The value of the property date doesn\'t fit its type DateTime', $exception->getMessage(), $date);
+                self::assertSame('The value of the property date is no RFC 3339 date', $exception->getMessage(), $date);
             }
         }
     }
 
+    #[Test]
+    public function handsOnWhatJsonCarries(): void
+    {
+        $values = $this->objectManager->get(PropertyValues::class)->toWrite(self::nodeType(), [
+            'title' => 5,
+            'rating' => 4,
+            'date' => 5,
+            'unknown' => ['id' => 'not-an-asset'],
+        ])->values;
+
+        // the content repository rejects what doesn't fit, only integers become floats
+        self::assertSame(['title' => 5, 'rating' => 4.0, 'date' => 5, 'unknown' => ['id' => 'not-an-asset']], $values);
+    }
+
     private static function nodeType(): NodeType
     {
-        return new NodeType(NodeTypeName::fromString('Neos.Api.Test:Dated'), [], ['properties' => ['date' => ['type' => 'DateTime'], 'other' => ['type' => 'DateTimeImmutable']]]);
+        return new NodeType(NodeTypeName::fromString('Neos.Api.Test:Dated'), [], ['properties' => ['date' => ['type' => 'DateTime'], 'other' => ['type' => 'DateTimeImmutable'], 'title' => ['type' => 'string'], 'rating' => ['type' => 'float']]]);
     }
 }

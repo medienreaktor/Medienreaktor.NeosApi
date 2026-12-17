@@ -739,9 +739,27 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertMatchesRegularExpression('/^document-page-\d{3}$/', $page['properties']['uriPathSegment']);
         self::assertSame('nodes/' . $id . '?dimensionSpacePoint=%7B%22language%22%3A%22en_US%22%7D', $response->getHeaderLine('Location'));
 
-        // references the node type doesn't declare, before anything is created
+        // references are set afterwards, with updateNodeReferences
         $response = $this->post(self::path('', $inLive), $token, ['nodeType' => 'Neos.Demo:Document.Page', 'parentNodeAggregateId' => $siteNodeId, 'references' => ['unknownReference' => []]]);
+        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
+
+        // undeclared properties and values that don't fit their type are the content repository's to reject, internal ones the API's
+        foreach (
+            [
+            'Property "title" cannot be set to a value of type "int"' => ['title' => 5],
+            'Property "unknownProperty" cannot be set because node type' => ['unknownProperty' => 'Some'],
+            // Neos declares it, only the API knows it hides nothing
+            'The property _hidden is internal to Neos' => ['_hidden' => true],
+            ] as $detail => $properties
+        ) {
+            $response = $this->patch(self::path($id . '/properties', $inLive), $token, ['properties' => $properties]);
+            self::assertSame(422, $response->getStatusCode(), (string)json_encode($properties) . ': ' . $response->getBody());
+            self::assertStringStartsWith($detail, self::json($response)['detail']);
+        }
+        $response = $this->post(self::path('', $inLive), $token, ['nodeType' => 'Neos.Demo:Document.Page', 'parentNodeAggregateId' => $siteNodeId, 'nodeAggregateId' => 'not-created', 'properties' => ['title' => 5]]);
         self::assertSame(422, $response->getStatusCode(), (string)$response->getBody());
+        self::assertStringStartsWith('Property "title" cannot be set to a value of type "int"', self::json($response)['detail']);
+        self::assertSame(404, $this->get(self::path('not-created', $inLive), $token)->getStatusCode());
 
         $response = $this->get(self::path($siteNodeId . '/children', $inLive), $token);
         self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
@@ -784,36 +802,35 @@ class NodesTest extends ContentRepositoryTestCase
     }
 
     #[Test]
-    public function createsNodesWithTheirReferencesOrNotAtAll(): void
+    public function setsReferencesAsTheContentRepositoryChecksThem(): void
     {
         $this->requireLiveWorkspaceAndAdministrator();
         $siteNodeId = $this->siteNodeId();
-        $token = $this->token('admin-machine', 'nodes.read nodes.create');
+        $token = $this->token('admin-machine', 'nodes.read nodes.create nodes.update');
         $response = $this->post(self::path('', self::IN_LIVE), $token, ['nodeType' => 'Neos.Demo:Document.Page', 'parentNodeAggregateId' => $siteNodeId, 'nodeAggregateId' => 'redirect-page', 'properties' => ['title' => 'Thanks'], 'tetheredDescendantNodeAggregateIds' => ['main' => 'form-main']]);
         self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
-        $form = ['nodeType' => 'Neos.Demo:Content.ContactForm', 'parentNodeAggregateId' => 'form-main', 'nodeAggregateId' => 'contact-form'];
+        $response = $this->post(self::path('', self::IN_LIVE), $token, ['nodeType' => 'Neos.Demo:Content.ContactForm', 'parentNodeAggregateId' => 'form-main', 'nodeAggregateId' => 'contact-form']);
+        self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
+        $path = self::path('contact-form/references', self::IN_LIVE);
 
-        // the form of a reference is the body's: a 400
-        $response = $this->post(self::path('', self::IN_LIVE), $token, $form + ['references' => ['redirect' => [['id' => 'redirect-page']]]]);
-        self::assertSame(400, $response->getStatusCode(), (string)$response->getBody());
-
-        // checked as SetNodeReferences checks them, before the node is created: no node without its references
+        // SetNodeReferences checks them, nothing is set
         foreach (
             [
-            'There is no node unknown-page in the workspace live to reference in redirect' => [['nodeAggregateId' => 'unknown-page']],
-            'The references redirect can have 1 nodes at most, not 2' => [['nodeAggregateId' => 'redirect-page'], ['nodeAggregateId' => $siteNodeId]],
-            ] as $detail => $redirect
+            'unknown reference' => ['unknownReference' => [['nodeAggregateId' => 'redirect-page']]],
+            'unknown target' => ['redirect' => [['nodeAggregateId' => 'unknown-page']]],
+            'more than maxItems' => ['redirect' => [['nodeAggregateId' => 'redirect-page'], ['nodeAggregateId' => $siteNodeId]]],
+            // the ancestors end with the root node
+            'a root node' => ['redirect' => [['nodeAggregateId' => array_reverse(self::json($this->get(self::path($siteNodeId . '/ancestors', self::IN_LIVE), $token))['data'])[0]['nodeAggregateId']]]],
+            ] as $case => $references
         ) {
-            $response = $this->post(self::path('', self::IN_LIVE), $token, $form + ['references' => ['redirect' => $redirect]]);
-            self::assertSame(422, $response->getStatusCode(), (string)$response->getBody());
-            self::assertSame($detail, self::json($response)['detail']);
-            self::assertSame(404, $this->get(self::path('contact-form', self::IN_LIVE), $token)->getStatusCode());
+            $response = $this->patch($path, $token, ['references' => $references]);
+            self::assertSame(422, $response->getStatusCode(), $case . ': ' . $response->getBody());
         }
+        self::assertSame([], self::json($this->get($path, $token))['data']);
 
-        // one command with the node
-        $response = $this->post(self::path('', self::IN_LIVE), $token, $form + ['references' => ['redirect' => [['nodeAggregateId' => 'redirect-page']]]]);
-        self::assertSame(201, $response->getStatusCode(), (string)$response->getBody());
-        $references = self::json($this->get(self::path('contact-form/references', self::IN_LIVE), $token))['data'];
+        $response = $this->patch($path, $token, ['references' => ['redirect' => [['nodeAggregateId' => 'redirect-page']]]]);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        $references = self::json($this->get($path, $token))['data'];
         self::assertSame([['redirect', 'redirect-page']], array_map(static fn (array $reference) => [$reference['name'], $reference['node']['nodeAggregateId']], $references));
     }
 
