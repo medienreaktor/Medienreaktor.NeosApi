@@ -1101,6 +1101,46 @@ class NodesTest extends ContentRepositoryTestCase
         self::assertStringContainsString('no document with a uriPathSegment property', self::json($response)['detail']);
     }
 
+    #[Test]
+    public function givesDocumentsAUriPathSegmentNoSiblingHasAndRejectsATakenOne(): void
+    {
+        $this->requireLiveWorkspaceAndAdministrator();
+        $siteNodeId = $this->siteNodeId();
+        $token = $this->token('admin-machine', 'nodes.read nodes.create nodes.update');
+        $original = $this->createPage($token, $siteNodeId, 'Mieterstrom');
+        $segmentOf = fn (string $id): mixed => self::json($this->get(self::path($id, self::IN_LIVE), $token))['properties']['uriPathSegment'];
+        self::assertSame('mieterstrom', $segmentOf($original));
+
+        // created from the same title: free among the siblings, as Neos does for a copy
+        $second = $this->createPage($token, $siteNodeId, 'Mieterstrom');
+        self::assertSame('mieterstrom-1', $segmentOf($second));
+        // below another parent it's free
+        self::assertSame('mieterstrom', $segmentOf($this->createPage($token, $original, 'Mieterstrom')));
+
+        // the preview and the sync button skip the siblings' segments, not the node's own
+        self::assertSame(['uriPathSegment' => 'mieterstrom'], self::json($this->get(self::path($original . '/uripathsegment', self::IN_LIVE), $token)));
+        self::assertSame(['uriPathSegment' => 'mieterstrom-1'], self::json($this->get(self::path($second . '/uripathsegment', self::IN_LIVE), $token)));
+        // a text whose segment a sibling has gets the suffix as well
+        self::assertSame(['uriPathSegment' => 'mieterstrom-1-1'], self::json($this->get(self::path($original . '/uripathsegment', self::IN_LIVE + ['text' => 'Mieterstrom 1']), $token)));
+        $response = $this->post(self::path($second . '/uripathsegment', self::IN_LIVE), $token, ['text' => 'Mieterstrom']);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame('mieterstrom-1', self::json($response)['properties']['uriPathSegment']);
+
+        // a given one a sibling has is a 409 that names it, in any case, and nothing is written
+        $response = $this->patch(self::path($second . '/properties', self::IN_LIVE), $token, ['uriPathSegment' => 'mieterstrom']);
+        self::assertSame(409, $response->getStatusCode(), (string)$response->getBody());
+        self::assertStringContainsString($original . ' ("Mieterstrom")', self::json($response)['detail']);
+        self::assertSame('mieterstrom-1', $segmentOf($second));
+        $response = $this->post(self::path('', self::IN_LIVE), $token, ['nodeType' => 'Neos.Demo:Document.Page', 'parentNodeAggregateId' => $siteNodeId, 'properties' => ['title' => 'Other', 'uriPathSegment' => 'Mieterstrom']]);
+        self::assertSame(409, $response->getStatusCode(), (string)$response->getBody());
+        self::assertStringContainsString($original, self::json($response)['detail']);
+        // its own, or a free one, is fine
+        self::assertSame(200, $this->patch(self::path($second . '/properties', self::IN_LIVE), $token, ['uriPathSegment' => 'mieterstrom-1'])->getStatusCode());
+        $response = $this->patch(self::path($second . '/properties', self::IN_LIVE), $token, ['uriPathSegment' => 'mieterstrom-zwei']);
+        self::assertSame(200, $response->getStatusCode(), (string)$response->getBody());
+        self::assertSame('mieterstrom-zwei', $segmentOf($second));
+    }
+
     /**
      * A Neos.Demo page below the parent in live and en_US, its title the given one
      */

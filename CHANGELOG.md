@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   restore, node type, move, variant, copy) and to publishing, discarding, rebasing and
   changing a workspace's base. The 409 of publish, discard and rebase has the title
   `concurrent`. `deleteNode`, `tagNode` and `untagNode` document the 409 as well now.
+- **A document gets a `uriPathSegment` none of its siblings has, and a taken one is a 409.**
+  Two documents below one parent with the same segment have the same URI path: Neos routes it
+  to one of them, the other can't be reached, and packages that check it (e.g.
+  Sandstorm.NodeTypes.Folder) failed the write with a 500. The segment `createNode` derives
+  from the title, `generateNodeUriPathSegment` (the "sync" button) and its preview
+  `getNodeUriPathSegment` now append -1, -2, … if a sibling has it, as Neos does for a copy;
+  the node's own segment doesn't count, so an unchanged title keeps it. A `uriPathSegment`
+  given to `createNode` or `updateNodeProperties` that a sibling has (case doesn't matter) is
+  a 409 that names the sibling, and nothing is written.
 
 ## [2.1.0] - 2026-12-16
 

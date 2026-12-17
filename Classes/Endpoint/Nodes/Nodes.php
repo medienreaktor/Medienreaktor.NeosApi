@@ -226,7 +226,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/nodes',
         method: 'POST',
         summary: 'Create a node',
-        description: 'Creates a node of the node type below the parent in the workspace, with the dimension space point as its origin (CreateNodeAggregateWithNode): before the succeeding sibling, else as the parent\'s last child, with the given aggregate id, else a new one. The properties are set as for updateNodeProperties, over the node type\'s defaults, a document without uriPathSegment gets one from its title as in the Neos backend. The references are set as for updateNodeReferences right after the node is created: if they can\'t be (e.g. an unknown target), it\'s a 422 and the node stays without them. Tethered child nodes (e.g. a page\'s main collection) are created with it, with the ids of tetheredDescendantNodeAggregateIds by node path, else new ones: a client that knows them in advance can create content in them right away. A path the node type has no tethered descendant at, or an id given twice or the node\'s own, is a 422. An unknown, abstract or root node type, one the parent doesn\'t allow below it, a sibling that isn\'t a child of the parent or properties that can\'t be written are a 422, an aggregate id that is taken a 409. Whether the account may create the node there is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the new node as getNode returns it without include.',
+        description: 'Creates a node of the node type below the parent in the workspace, with the dimension space point as its origin (CreateNodeAggregateWithNode): before the succeeding sibling, else as the parent\'s last child, with the given aggregate id, else a new one. The properties are set as for updateNodeProperties, over the node type\'s defaults, a document without uriPathSegment gets one from its title as in the Neos backend, with -1, -2, … if a sibling has it already. A given uriPathSegment that a sibling has is a 409, both would have the same URI path. The references are set as for updateNodeReferences right after the node is created: if they can\'t be (e.g. an unknown target), it\'s a 422 and the node stays without them. Tethered child nodes (e.g. a page\'s main collection) are created with it, with the ids of tetheredDescendantNodeAggregateIds by node path, else new ones: a client that knows them in advance can create content in them right away. A path the node type has no tethered descendant at, or an id given twice or the node\'s own, is a 422. An unknown, abstract or root node type, one the parent doesn\'t allow below it, a sibling that isn\'t a child of the parent or properties that can\'t be written are a 422, an aggregate id that is taken a 409. Whether the account may create the node there is up to its workspace roles and node privileges (else a 403), as in the Neos backend. The response is the new node as getNode returns it without include.',
         operationId: 'createNode',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_CREATE],
@@ -258,9 +258,13 @@ final readonly class Nodes
             return UnprocessableContent::because(sprintf('There is no node type %s', $nodeTypeName->value));
         }
         $values = $newNode->properties;
-        if (UriPathSegments::appliesTo($nodeType) && !isset($values['uriPathSegment'])) {
-            // from the title, else <node type suffix>-<random number> as in the Neos backend
-            $values['uriPathSegment'] = $this->uriPathSegments->forNewDocument($nodeTypeName, is_string($values['title'] ?? null) ? $values['title'] : null, $subgraph->getDimensionSpacePoint());
+        if (UriPathSegments::appliesTo($nodeType)) {
+            if (!isset($values['uriPathSegment'])) {
+                // from the title, else <node type suffix>-<random number> as in the Neos backend, one no sibling has
+                $values['uriPathSegment'] = $this->uriPathSegments->free($this->uriPathSegments->forNewDocument($nodeTypeName, is_string($values['title'] ?? null) ? $values['title'] : null, $subgraph->getDimensionSpacePoint()), $subgraph, $parent->aggregateId, null);
+            } elseif (is_string($values['uriPathSegment']) && ($sibling = $this->uriPathSegments->takenBy($values['uriPathSegment'], $subgraph, $parent->aggregateId, null)) !== null) {
+                return self::uriPathSegmentTaken($values['uriPathSegment'], $sibling);
+            }
         }
         try {
             $propertyValues = $this->propertyValues->toWrite($nodeType, $values);
@@ -356,7 +360,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/properties',
         method: 'PATCH',
         summary: 'Change the properties of a node',
-        description: 'Sets the given properties of the node in the workspace and dimension space point (SetNodeProperties) and leaves the others as they are, null unsets one. The body is the properties by name, the response the node as getNode returns it without include. Properties the node type doesn\'t declare or values that don\'t fit their type are a 422. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node in the workspace is up to its workspace roles and node privileges (else a 403), as in the Neos backend.',
+        description: 'Sets the given properties of the node in the workspace and dimension space point (SetNodeProperties) and leaves the others as they are, null unsets one. The body is the properties by name, the response the node as getNode returns it without include. Properties the node type doesn\'t declare or values that don\'t fit their type are a 422. A uriPathSegment another document below the same parent has is a 409, both would have the same URI path. A node shown with the content of another dimension space point (isShineThrough) is a 409: create a variant in this one first. Whether the account may change the node in the workspace is up to its workspace roles and node privileges (else a 403), as in the Neos backend.',
         operationId: 'updateNodeProperties',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -390,7 +394,7 @@ final readonly class Nodes
         path: '/cr/{contentRepositoryId}/nodes/{nodeAggregateId}/uripathsegment',
         method: 'POST',
         summary: 'Generate the URI path segment of a document',
-        description: 'Sets the uriPathSegment property of the document in the workspace and dimension space point to one generated from the text, else from its title, as the Neos backend\'s "sync" button does: transliterated in the language of the dimension space point (ä becomes ae in German), lowercase, with dashes. Not unique among its siblings, the backend\'s isn\'t either. Like updateNodeProperties otherwise, the response is the node as getNode returns it without include. A node that isn\'t a document with a uriPathSegment property or nothing to generate it from (no text and no title) is a 422.',
+        description: 'Sets the uriPathSegment property of the document in the workspace and dimension space point to one generated from the text, else from its title, as the Neos backend\'s "sync" button does: transliterated in the language of the dimension space point (ä becomes ae in German), lowercase, with dashes. If another document below the same parent has it, -1, -2, … is appended, as Neos does for a copy; the node\'s own uriPathSegment doesn\'t count, so an unchanged title keeps it. Like updateNodeProperties otherwise, the response is the node as getNode returns it without include. A node that isn\'t a document with a uriPathSegment property or nothing to generate it from (no text and no title) is a 422.',
         operationId: 'generateNodeUriPathSegment',
         security: [
             ApiAuthContextProvider::SCOPES => [ApiScopes::NODES_UPDATE],
@@ -462,17 +466,38 @@ final readonly class Nodes
 
     /**
      * The uriPathSegment generated for the node as the Neos backend's "sync" button does: from the text, else its title,
-     * '' if there is nothing to generate it from
+     * '' if there is nothing to generate it from. One none of its siblings has, with -1, -2, … if needed: the node's own
+     * doesn't count, so an unchanged title gives the one it has
      */
     private function uriPathSegmentOf(ContentGraph\Node $node, ?string $text): string
     {
         $title = $node->getProperty('title');
         foreach ([$text, is_string($title) ? $title : null] as $source) {
             if ($source !== null && trim($source) !== '') {
-                return $this->uriPathSegments->fromText($source, $node->dimensionSpacePoint);
+                $uriPathSegment = $this->uriPathSegments->fromText($source, $node->dimensionSpacePoint);
+                if ($uriPathSegment === '') {
+                    return '';
+                }
+                $subgraph = $this->contentRepositoryRegistry->subgraphForNode($node);
+                $parent = $subgraph->findParentNode($node->aggregateId);
+                return $parent !== null ? $this->uriPathSegments->free($uriPathSegment, $subgraph, $parent->aggregateId, $node->aggregateId) : $uriPathSegment;
             }
         }
         return '';
+    }
+
+    /**
+     * The 409 of a uriPathSegment another child node of the parent has: both would have the same URI path
+     */
+    private static function uriPathSegmentTaken(string $uriPathSegment, ContentGraph\Node $sibling): Conflict
+    {
+        $title = $sibling->getProperty('title');
+        return Conflict::because(sprintf(
+            'The uriPathSegment %s is taken by the sibling %s%s, documents below the same parent need different ones',
+            $uriPathSegment,
+            $sibling->aggregateId->value,
+            is_string($title) && $title !== '' ? sprintf(' ("%s")', $title) : '',
+        ));
     }
 
     /**
@@ -490,6 +515,14 @@ final readonly class Nodes
         // the content repository rejects a command without changes
         if ($values === []) {
             return null;
+        }
+        if (is_string($values['uriPathSegment'] ?? null) && UriPathSegments::appliesTo($nodeType)) {
+            $subgraph = $this->contentRepositoryRegistry->subgraphForNode($node);
+            $parent = $subgraph->findParentNode($node->aggregateId);
+            $sibling = $parent !== null ? $this->uriPathSegments->takenBy($values['uriPathSegment'], $subgraph, $parent->aggregateId, $node->aggregateId) : null;
+            if ($sibling !== null) {
+                return self::uriPathSegmentTaken($values['uriPathSegment'], $sibling);
+            }
         }
         try {
             // in the requested point, not the node's origin: the content repository decides whether it may be changed there
